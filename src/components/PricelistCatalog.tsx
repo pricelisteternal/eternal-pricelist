@@ -1,0 +1,385 @@
+import { useId, useMemo, useState } from 'react';
+import { Calculator, Check, Copy, Pencil, Search } from 'lucide-react';
+import type { PricelistPayload, PricelistProduct } from '../types/pricing';
+import {
+  formatNumber,
+  formatRupiah,
+  formatWhatsAppQuote,
+  pickTierForQty,
+} from '../utils/pricing';
+
+interface PricelistCatalogProps {
+  payload: PricelistPayload;
+  onNotify: (message: string) => void;
+  onRequestHppEdit?: (product: PricelistProduct) => void;
+}
+
+export function PricelistCatalog({
+  payload,
+  onNotify,
+  onRequestHppEdit,
+}: PricelistCatalogProps) {
+  const [query, setQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [onlyMissingHpp, setOnlyMissingHpp] = useState(false);
+  const [simQty, setSimQty] = useState<string>('1000');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const searchInputId = useId();
+  const simQtyId = useId();
+  const tableCaptionId = useId();
+
+  const isAdmin = payload.role === 'ADMINISTRATOR';
+  const parsedSimQty = Math.max(1, Number(simQty) || 0);
+
+  const filteredProducts = useMemo(() => {
+    const keywords = query.trim().toUpperCase().split(/\s+/).filter(Boolean);
+    return payload.products.filter((p) => {
+      if (selectedCategory !== 'ALL' && p.category_id !== selectedCategory) return false;
+      if (isAdmin && onlyMissingHpp && (p.hpp_beli ?? 0) > 0) return false;
+      if (keywords.length === 0) return true;
+      const haystack = `${p.kode_barang} ${p.nama_produk} ${p.category_name}`.toUpperCase();
+      return keywords.every((kw) => haystack.includes(kw));
+    });
+  }, [payload.products, query, selectedCategory, isAdmin, onlyMissingHpp]);
+
+  async function handleCopyQuote(product: PricelistProduct, channel: 'CRM' | 'SALES') {
+    const text = formatWhatsAppQuote(product, channel);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(`${product.id}-${channel}`);
+      onNotify(`Daftar harga ${product.nama_produk} (${channel}) disalin.`);
+      setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      onNotify('Gagal menyalin ke clipboard — izinkan akses clipboard di browser.');
+    }
+  }
+
+  return (
+    <section aria-labelledby="catalog-heading" className="space-y-4">
+      <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <h2 id="catalog-heading" className="text-lg font-bold text-[var(--ink-primary)]">
+            {isAdmin
+              ? 'Master Pricelist (HPP, Ongkir, CRM & Sales)'
+              : payload.role === 'CRM'
+                ? 'Pricelist Resmi CRM'
+                : 'Pricelist Resmi Sales'}
+          </h2>
+          <p className="text-xs text-[var(--ink-secondary)]">
+            Menampilkan {filteredProducts.length} dari {payload.products.length} produk untuk 9 tier
+            qty.
+          </p>
+        </div>
+
+        <search className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div className="min-w-64 flex-1">
+            <label
+              htmlFor={searchInputId}
+              className="mb-1 block text-xs font-semibold text-[var(--ink-secondary)]"
+            >
+              Cari Produk atau Kode Barang
+            </label>
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
+                aria-hidden="true"
+              />
+              <input
+                id={searchInputId}
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="Contoh: 12 oz sa atau 100001"
+                className="min-h-11 w-full rounded-lg border border-[var(--border-strong)] bg-white py-2 pr-3 pl-9 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)]"
+              />
+            </div>
+          </div>
+
+          <div className="w-full sm:w-44">
+            <label
+              htmlFor={simQtyId}
+              className="mb-1 flex items-center gap-1 text-xs font-semibold text-[var(--ink-secondary)]"
+            >
+              <Calculator className="h-3.5 w-3.5" aria-hidden="true" />
+              Simulasi Qty Order
+            </label>
+            <input
+              id={simQtyId}
+              type="text"
+              inputMode="numeric"
+              value={simQty}
+              onChange={(e) => setSimQty(e.target.value.replace(/[^0-9]/g, ''))}
+              placeholder="1000"
+              className="tabular-nums min-h-11 w-full rounded-lg border border-[var(--border-strong)] bg-white px-3 py-2 text-right text-sm font-semibold text-[var(--ink-primary)]"
+            />
+          </div>
+        </search>
+      </div>
+
+      {/* Filter Kategori */}
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter kategori produk">
+        <button
+          type="button"
+          onClick={() => setSelectedCategory('ALL')}
+          aria-pressed={selectedCategory === 'ALL'}
+          className={`min-h-9 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+            selectedCategory === 'ALL'
+              ? 'border-[var(--brand-700)] bg-[var(--brand-700)] text-white'
+              : 'border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+          }`}
+        >
+          Semua Kategori
+        </button>
+        {payload.categories.map((cat) => (
+          <button
+            key={cat.id}
+            type="button"
+            onClick={() => setSelectedCategory(cat.id)}
+            aria-pressed={selectedCategory === cat.id}
+            className={`min-h-9 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+              selectedCategory === cat.id
+                ? 'border-[var(--brand-700)] bg-[var(--brand-700)] text-white'
+                : 'border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+            }`}
+          >
+            {cat.name}
+          </button>
+        ))}
+
+        {isAdmin && (
+          <label className="ml-auto flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ink-secondary)]">
+            <input
+              type="checkbox"
+              checked={onlyMissingHpp}
+              onChange={(e) => setOnlyMissingHpp(e.target.checked)}
+              className="h-4 w-4 accent-[var(--brand-700)]"
+            />
+            HPP Belum Diisi Saja
+          </label>
+        )}
+      </div>
+
+      {/* Tabel Semantik Pricelist (Desktop sticky + Container query adaptif untuk layar sempit) */}
+      {filteredProducts.length === 0 ? (
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-white p-10 text-center">
+          <p className="text-sm font-semibold text-[var(--ink-primary)]">
+            Produk tidak ditemukan.
+          </p>
+          <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+            Coba kata kunci lain atau pilih filter Semua Kategori.
+          </p>
+        </div>
+      ) : (
+        <div
+          tabIndex={0}
+          role="region"
+          aria-labelledby={tableCaptionId}
+          className="table-wrapper shadow-xs"
+        >
+          <table className="pricelist-table adaptive-mobile tabular-nums">
+            <caption id={tableCaptionId} className="visually-hidden">
+              Daftar harga produk Eternal berdasarkan 9 tier kuantitas
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Produk &amp; Kategori</th>
+                {isAdmin && (
+                  <>
+                    <th scope="col">HPP Beli</th>
+                    <th scope="col">Ongkir</th>
+                    <th scope="col">HPP Efektif</th>
+                  </>
+                )}
+                {payload.tiers.map((tier) => (
+                  <th key={tier.id} scope="col">
+                    {tier.label}
+                  </th>
+                ))}
+                <th scope="col">Estimasi ({formatNumber(parsedSimQty)} pcs)</th>
+                <th scope="col" className="text-center">
+                  Aksi
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredProducts.map((product) => {
+                const hppKosong = isAdmin && (product.hpp_beli ?? 0) <= 0;
+                const estRole = payload.role === 'CRM' ? 'CRM' : 'SALES';
+                const simPick = pickTierForQty(product.tiers, parsedSimQty, estRole);
+                const simTotal = simPick ? simPick.unitPrice * parsedSimQty : null;
+
+                return (
+                  <tr key={product.id}>
+                    <th scope="row">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-sm font-bold text-[var(--ink-primary)]">
+                          {product.nama_produk}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[var(--ink-muted)]">
+                          <span className="font-mono-code rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--ink-secondary)]">
+                            {product.kode_barang}
+                          </span>
+                          <span>{product.category_name}</span>
+                          {hppKosong && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-900">
+                              HPP Belum Diisi
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </th>
+
+                    {isAdmin && (
+                      <>
+                        <td data-label="HPP Beli" className="font-semibold text-[var(--ink-primary)]">
+                          {formatNumber(product.hpp_beli)}
+                        </td>
+                        <td data-label="Ongkir" className="text-[var(--ink-secondary)]">
+                          +{formatNumber(product.ongkir_efektif_rp)}
+                          {product.ongkir_override_rp !== null && (
+                            <span className="ml-1 text-[10px] font-bold text-amber-700">(khusus)</span>
+                          )}
+                        </td>
+                        <td
+                          data-label="HPP Efektif"
+                          className="font-bold text-[var(--danger-600)]"
+                        >
+                          {formatNumber(product.hpp_efektif)}
+                        </td>
+                      </>
+                    )}
+
+                    {product.tiers.map((tier) => {
+                      if (isAdmin) {
+                        const unsetMargin = tier.margin_rp === null;
+                        return (
+                          <td key={tier.tier_id} data-label={tier.label}>
+                            {unsetMargin ? (
+                              <span className="text-xs text-[var(--ink-muted)]" title="Margin tier belum diatur">
+                                Belum diatur
+                              </span>
+                            ) : (product.hpp_beli ?? 0) <= 0 ? (
+                              <span className="text-xs text-[var(--ink-muted)]">+{formatNumber(tier.margin_rp)}</span>
+                            ) : (
+                              <div className="flex flex-col items-end leading-tight">
+                                <span className="text-xs font-bold text-blue-700">
+                                  CRM: {formatNumber(tier.harga_crm)}
+                                </span>
+                                <span className="text-xs font-bold text-[var(--brand-700)]">
+                                  SLS: {formatNumber(tier.harga_sales)}
+                                </span>
+                                <span className="text-[10px] text-[var(--ink-muted)]">
+                                  Mrg +{formatNumber(tier.margin_rp)}
+                                </span>
+                              </div>
+                            )}
+                          </td>
+                        );
+                      }
+
+                      const price = payload.role === 'CRM' ? tier.harga_crm : tier.harga_sales;
+                      return (
+                        <td
+                          key={tier.tier_id}
+                          data-label={tier.label}
+                          className="font-bold text-[var(--ink-primary)]"
+                        >
+                          {price !== null ? formatRupiah(price) : '—'}
+                        </td>
+                      );
+                    })}
+
+                    <td data-label={`Estimasi (${formatNumber(parsedSimQty)})`}>
+                      {simPick && simTotal !== null ? (
+                        <div className="flex flex-col items-end leading-tight">
+                          <span className="font-bold text-[var(--brand-700)]">
+                            {formatRupiah(simTotal)}
+                          </span>
+                          <span className="text-[11px] text-[var(--ink-muted)]">
+                            @{formatNumber(simPick.unitPrice)} ({simPick.tier.label})
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-[var(--ink-muted)]">—</span>
+                      )}
+                    </td>
+
+                    <td data-label="Aksi">
+                      <div className="flex items-center justify-end gap-1.5">
+                        {isAdmin ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyQuote(product, 'SALES')}
+                              className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-white px-2.5 py-1 text-xs font-semibold text-[var(--brand-700)] hover:bg-[var(--brand-50)]"
+                              title="Salin daftar harga Sales untuk WhatsApp"
+                            >
+                              {copiedId === `${product.id}-SALES` ? (
+                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                              SLS
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyQuote(product, 'CRM')}
+                              className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-white px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                              title="Salin daftar harga CRM untuk WhatsApp"
+                            >
+                              {copiedId === `${product.id}-CRM` ? (
+                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                              CRM
+                            </button>
+                            {onRequestHppEdit && (
+                              <button
+                                type="button"
+                                onClick={() => onRequestHppEdit(product)}
+                                className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-white px-2.5 py-1 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                                title={`Ajukan ubah HPP ${product.nama_produk}`}
+                              >
+                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                                HPP
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyQuote(product, payload.role === 'CRM' ? 'CRM' : 'SALES')
+                            }
+                            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[var(--brand-700)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--brand-600)]"
+                          >
+                            {copiedId === `${product.id}-${payload.role}` ? (
+                              <>
+                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                Tersalin
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                Salin WA
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}

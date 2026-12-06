@@ -1,0 +1,223 @@
+import type {
+  ChannelMarkups,
+  ParsedPurchaseCandidate,
+  PricelistProduct,
+  ProductTierPrice,
+  UserRole,
+} from '../types/pricing';
+
+/**
+ * Pembulatan bulat tanpa koma sesuai standar Eternal (ROUND(..., 0)).
+ */
+export function roundRupiah(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(value);
+}
+
+/**
+ * Format angka Rupiah tanpa koma desimal (contoh: Rp 551).
+ */
+export function formatRupiah(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  return `Rp ${Math.round(value).toLocaleString('id-ID')}`;
+}
+
+export function formatNumber(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  return Math.round(value).toLocaleString('id-ID');
+}
+
+/**
+ * Menghitung harga per tier dari komponen HPP Beli + Ongkir + Margin Rp + % Channel.
+ * Jika hppBeli <= 0 atau marginRp === null (belum diatur), harga dikembalikan null
+ * agar tidak ada harga jual salah yang bocor ke tim penjualan.
+ */
+export function calculateTierPrices(params: {
+  hppBeli: number;
+  ongkirEfektif: number;
+  marginRp: number | null;
+  markups: ChannelMarkups;
+}): {
+  hppEfektif: number;
+  hargaDasar: number | null;
+  hargaCrm: number | null;
+  hargaSales: number | null;
+} {
+  const hppEfektif = params.hppBeli + params.ongkirEfektif;
+  if (params.hppBeli <= 0 || params.marginRp === null) {
+    return {
+      hppEfektif,
+      hargaDasar: null,
+      hargaCrm: null,
+      hargaSales: null,
+    };
+  }
+  const dasarRaw = hppEfektif + params.marginRp;
+  return {
+    hppEfektif,
+    hargaDasar: roundRupiah(dasarRaw),
+    hargaCrm: roundRupiah(dasarRaw * (1 + params.markups.CRM / 100)),
+    hargaSales: roundRupiah(dasarRaw * (1 + params.markups.SALES / 100)),
+  };
+}
+
+/**
+ * Menentukan harga satuan yang berlaku untuk jumlah order tertentu berdasarkan 9 tier qty.
+ * Jika qty di bawah tier terendah (misal < 50), gunakan tier terendah yang tersedia.
+ */
+export function pickTierForQty(
+  tiers: ProductTierPrice[],
+  qty: number,
+  role: UserRole
+): { tier: ProductTierPrice; unitPrice: number } | null {
+  const available = tiers
+    .filter((t) => {
+      const p = role === 'CRM' ? t.harga_crm : t.harga_sales;
+      return p !== null && p > 0;
+    })
+    .sort((a, b) => a.min_qty - b.min_qty);
+
+  if (available.length === 0) return null;
+
+  let chosen = available[0];
+  for (const t of available) {
+    if (qty >= t.min_qty) {
+      chosen = t;
+    }
+  }
+  const unitPrice = (role === 'CRM' ? chosen.harga_crm : chosen.harga_sales) ?? 0;
+  return { tier: chosen, unitPrice };
+}
+
+/**
+ * Menghasilkan teks daftar harga rapi untuk langsung disalin ke WhatsApp.
+ */
+export function formatWhatsAppQuote(
+  product: PricelistProduct,
+  channel: 'CRM' | 'SALES'
+): string {
+  const lines: string[] = [
+    `*${product.nama_produk}* (${product.category_name})`,
+    `Kode: ${product.kode_barang}`,
+    '',
+  ];
+
+  const validTiers = product.tiers.filter((t) => {
+    const val = channel === 'CRM' ? t.harga_crm : t.harga_sales;
+    return val !== null && val > 0;
+  });
+
+  if (validTiers.length === 0) {
+    lines.push('Harga belum tersedia — hubungi Administrator.');
+  } else {
+    for (const t of validTiers) {
+      const val = channel === 'CRM' ? t.harga_crm : t.harga_sales;
+      lines.push(`• Min. ${t.label}: ${formatRupiah(val)} / ${product.satuan}`);
+    }
+  }
+
+  return lines.join('\n');
+}
+
+function normalizeHeader(h: unknown): string {
+  return String(h ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+function parseNumericCell(val: unknown): number | null {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  const raw = String(val ?? '').trim();
+  if (!raw) return null;
+  // Support 1.250,50 or 1,250.50 or 450
+  const cleaned = raw.replace(/[^0-9.,-]/g, '');
+  if (!cleaned) return null;
+  // If both comma and dot, or Indonesian format 1.000
+  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(cleaned)) {
+    return Number(cleaned.replace(/\./g, '').replace(',', '.'));
+  }
+  return Number(cleaned.replace(/,/g, ''));
+}
+
+/**
+ * Mem-parsing data baris Excel/CSV (misal export Faktur Pembelian Accurate Online
+ * atau daftar HPP Purchasing) dan mencocokkannya dengan produk di database.
+ */
+export function parseAccuratePurchaseRows(
+  rows: Record<string, unknown>[],
+  products: PricelistProduct[],
+  options: { allowZeroHpp?: boolean } = {}
+): ParsedPurchaseCandidate[] {
+  const byCode = new Map<string, PricelistProduct>();
+  const byName = new Map<string, PricelistProduct>();
+
+  for (const p of products) {
+    byCode.set(p.kode_barang.trim().toUpperCase(), p);
+    byName.set(p.nama_produk.trim().toUpperCase(), p);
+  }
+
+  const results: ParsedPurchaseCandidate[] = [];
+
+  rows.forEach((row, idx) => {
+    const mapped = new Map<string, unknown>();
+    for (const [k, v] of Object.entries(row)) {
+      mapped.set(normalizeHeader(k), v);
+    }
+
+    const pick = (...candidates: string[]): unknown => {
+      for (const c of candidates) {
+        if (mapped.has(c) && mapped.get(c) !== undefined && String(mapped.get(c)).trim() !== '') {
+          return mapped.get(c);
+        }
+      }
+      return undefined;
+    };
+
+    const kodeRaw = pick('KODEBARANG', 'ITEMNO', 'KODEITEM', 'KODE', 'SKU', 'NOITEM');
+    const namaRaw = pick('NAMAPRODUK', 'NAMABARANG', 'ITEMNAME', 'DESKRIPSI', 'PRODUK', 'BARANG');
+    const kategoriRaw = pick('KATEGORI', 'CATEGORY', 'KATEGORIBARANG', 'ITEMCATEGORY', 'GRUP');
+    const satuanRaw = pick('SATUAN', 'UNIT', 'UOM', 'UNITNAME');
+    const hargaRaw = pick(
+      'HARGABELI',
+      'HARGABELITERAKHIR',
+      'ATURHPP',
+      'HPPBELI',
+      'HARGASATUAN',
+      'UNITPRICE',
+      'HARGA',
+      'HPP'
+    );
+    const invoiceNoRaw = pick('NOFAKTUR', 'NOMORFAKTUR', 'INVOICENO', 'BILLNO', 'NOINVOICE');
+    const invoiceDateRaw = pick('TGLFAKTUR', 'TANGGALFAKTUR', 'INVOICEDATE', 'TANGGAL', 'DATE');
+    const supplierRaw = pick('SUPPLIER', 'NAMASUPPLIER', 'VENDOR', 'PEMASOK');
+
+    const parsedHpp = parseNumericCell(hargaRaw);
+    const hppBaru = parsedHpp === null ? 0 : parsedHpp;
+    if (!options.allowZeroHpp && (parsedHpp === null || hppBaru <= 0)) return;
+    if (hppBaru < 0) return;
+
+    const kodeStr = String(kodeRaw ?? '').trim();
+    const namaStr = String(namaRaw ?? '').trim();
+    if (!kodeStr && !namaStr) return;
+
+    const matchedProduct =
+      (kodeStr ? byCode.get(kodeStr.toUpperCase()) : undefined) ??
+      (namaStr ? byName.get(namaStr.toUpperCase()) : undefined);
+
+    results.push({
+      rowIndex: idx + 2,
+      kode_barang: kodeStr || matchedProduct?.kode_barang || '',
+      nama_produk: namaStr || matchedProduct?.nama_produk || '',
+      category_name: kategoriRaw ? String(kategoriRaw).trim() : matchedProduct?.category_name ?? null,
+      satuan: satuanRaw ? String(satuanRaw).trim() : matchedProduct?.satuan ?? 'Pcs',
+      hpp_baru: Math.round(hppBaru * 100) / 100,
+      invoice_no: invoiceNoRaw ? String(invoiceNoRaw).trim() : null,
+      invoice_date: invoiceDateRaw ? String(invoiceDateRaw).trim().slice(0, 10) : null,
+      supplier_name: supplierRaw ? String(supplierRaw).trim() : null,
+      matchedProduct,
+    });
+  });
+
+  return results;
+}

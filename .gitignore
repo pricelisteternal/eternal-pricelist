@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.local
+.env.*.local
+*.pem
+.DS_Store
+supabase/seed_from_sheets.sql
+

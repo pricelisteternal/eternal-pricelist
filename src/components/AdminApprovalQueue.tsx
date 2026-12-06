@@ -1,0 +1,312 @@
+import { useId, useMemo, useState } from 'react';
+import { CheckCircle2, Clock, RefreshCw, XCircle } from 'lucide-react';
+import type { HppChangeRequest, HppRequestStatus } from '../types/pricing';
+import { decideHppChangeRequest } from '../services/pricelistService';
+import { formatNumber, formatRupiah } from '../utils/pricing';
+import { ConfirmDialog } from './ConfirmDialog';
+
+interface AdminApprovalQueueProps {
+  requests: HppChangeRequest[];
+  loading: boolean;
+  onRefresh: () => Promise<void>;
+  onDecided: (message: string) => Promise<void>;
+}
+
+export function AdminApprovalQueue({
+  requests,
+  loading,
+  onRefresh,
+  onDecided,
+}: AdminApprovalQueueProps) {
+  const [statusFilter, setStatusFilter] = useState<'ALL' | HppRequestStatus>('PENDING');
+  const [pendingAction, setPendingAction] = useState<{
+    req: HppChangeRequest;
+    decision: 'APPROVE' | 'REJECT';
+  } | null>(null);
+  const [decisionNotes, setDecisionNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const notesId = useId();
+  const tableCaptionId = useId();
+
+  const filtered = useMemo(() => {
+    if (statusFilter === 'ALL') return requests;
+    return requests.filter((r) => r.status === statusFilter);
+  }, [requests, statusFilter]);
+
+  const pendingCount = useMemo(
+    () => requests.filter((r) => r.status === 'PENDING').length,
+    [requests]
+  );
+
+  async function confirmDecision() {
+    if (!pendingAction) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await decideHppChangeRequest(
+        pendingAction.req.id,
+        pendingAction.decision,
+        decisionNotes.trim() || undefined
+      );
+      const label =
+        pendingAction.decision === 'APPROVE'
+          ? `Perubahan HPP ${pendingAction.req.nama_produk ?? ''} disetujui.`
+          : `Perubahan HPP ${pendingAction.req.nama_produk ?? ''} ditolak.`;
+      setPendingAction(null);
+      setDecisionNotes('');
+      await onDecided(label);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal memproses persetujuan.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="approval-heading" className="space-y-4">
+      <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 id="approval-heading" className="text-lg font-bold text-[var(--ink-primary)]">
+            Antrean Persetujuan Perubahan HPP ({pendingCount} Menunggu)
+          </h2>
+          <p className="text-xs text-[var(--ink-secondary)]">
+            Setiap perubahan harga beli dari faktur pembelian maupun edit manual wajib disetujui
+            Administrator sebelum mengubah pricelist.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => void onRefresh()}
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-white px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          Muat Ulang
+        </button>
+      </div>
+
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Filter status approval">
+        {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as const).map((st) => (
+          <button
+            key={st}
+            type="button"
+            aria-pressed={statusFilter === st}
+            onClick={() => setStatusFilter(st)}
+            className={`min-h-9 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+              statusFilter === st
+                ? 'border-[var(--brand-700)] bg-[var(--brand-700)] text-white'
+                : 'border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+            }`}
+          >
+            {st === 'PENDING'
+              ? `Menunggu ACC (${pendingCount})`
+              : st === 'APPROVED'
+                ? 'Disetujui'
+                : st === 'REJECTED'
+                  ? 'Ditolak'
+                  : 'Semua Riwayat'}
+          </button>
+        ))}
+      </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-[var(--danger-50)] p-3 text-sm font-medium text-[var(--danger-600)]"
+        >
+          {errorMsg}
+        </div>
+      )}
+
+      {filtered.length === 0 ? (
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-white p-10 text-center">
+          <p className="text-sm font-semibold text-[var(--ink-primary)]">
+            Tidak ada pengajuan di status ini.
+          </p>
+          <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+            Pengajuan baru akan muncul otomatis saat Anda import faktur pembelian atau mengajukan ubah HPP.
+          </p>
+        </div>
+      ) : (
+        <div
+          tabIndex={0}
+          role="region"
+          aria-labelledby={tableCaptionId}
+          className="table-wrapper shadow-xs"
+        >
+          <table className="pricelist-table adaptive-mobile tabular-nums">
+            <caption id={tableCaptionId} className="visually-hidden">
+              Daftar pengajuan perubahan HPP yang menunggu persetujuan Administrator
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Produk</th>
+                <th scope="col">Sumber &amp; Faktur</th>
+                <th scope="col">HPP Lama</th>
+                <th scope="col">HPP Baru</th>
+                <th scope="col">Selisih</th>
+                <th scope="col">Status</th>
+                <th scope="col" className="text-center">
+                  Keputusan
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((req) => {
+                const diff = req.hpp_baru - req.hpp_lama;
+                const diffPct =
+                  req.hpp_lama > 0 ? ((diff / req.hpp_lama) * 100).toFixed(1) : null;
+
+                return (
+                  <tr key={req.id}>
+                    <th scope="row">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-sm font-bold text-[var(--ink-primary)]">
+                          {req.nama_produk ?? req.product_id}
+                        </span>
+                        <span className="text-xs text-[var(--ink-muted)]">
+                          <span className="font-mono-code">{req.kode_barang}</span> •{' '}
+                          {req.category_name ?? '-'}
+                        </span>
+                      </div>
+                    </th>
+                    <td data-label="Sumber & Faktur" className="text-left whitespace-normal">
+                      <div className="text-xs text-[var(--ink-primary)]">
+                        <span className="font-semibold">{req.source}</span>
+                        {req.invoice_no && (
+                          <span className="ml-1.5 font-mono-code text-[var(--ink-secondary)]">
+                            #{req.invoice_no}
+                          </span>
+                        )}
+                      </div>
+                      {(req.supplier_name || req.invoice_date) && (
+                        <div className="text-[11px] text-[var(--ink-muted)]">
+                          {req.supplier_name ?? '-'} {req.invoice_date ? `• ${req.invoice_date}` : ''}
+                        </div>
+                      )}
+                      {req.notes && (
+                        <div className="mt-0.5 text-[11px] italic text-[var(--ink-secondary)]">
+                          {req.notes}
+                        </div>
+                      )}
+                    </td>
+                    <td data-label="HPP Lama" className="font-medium text-[var(--ink-secondary)]">
+                      {formatRupiah(req.hpp_lama)}
+                    </td>
+                    <td data-label="HPP Baru" className="font-bold text-[var(--ink-primary)]">
+                      {formatRupiah(req.hpp_baru)}
+                    </td>
+                    <td data-label="Selisih">
+                      <span
+                        className={`font-bold ${
+                          diff > 0
+                            ? 'text-[var(--danger-600)]'
+                            : diff < 0
+                              ? 'text-[var(--brand-700)]'
+                              : 'text-[var(--ink-muted)]'
+                        }`}
+                      >
+                        {diff > 0 ? `+${formatNumber(diff)}` : formatNumber(diff)}
+                        {diffPct !== null && ` (${diff > 0 ? '+' : ''}${diffPct}%)`}
+                      </span>
+                    </td>
+                    <td data-label="Status">
+                      {req.status === 'PENDING' ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900">
+                          <Clock className="h-3 w-3" aria-hidden="true" />
+                          Menunggu
+                        </span>
+                      ) : req.status === 'APPROVED' ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--brand-50)] px-2.5 py-0.5 text-xs font-bold text-[var(--brand-700)]">
+                          <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                          Disetujui
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--danger-50)] px-2.5 py-0.5 text-xs font-bold text-[var(--danger-600)]">
+                          <XCircle className="h-3 w-3" aria-hidden="true" />
+                          Ditolak
+                        </span>
+                      )}
+                    </td>
+                    <td data-label="Keputusan">
+                      {req.status === 'PENDING' ? (
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDecisionNotes('');
+                              setPendingAction({ req, decision: 'APPROVE' });
+                            }}
+                            className="min-h-9 rounded-lg bg-[var(--brand-700)] px-3 py-1.5 text-xs font-bold text-white hover:bg-[var(--brand-600)]"
+                          >
+                            Setujui
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDecisionNotes('');
+                              setPendingAction({ req, decision: 'REJECT' });
+                            }}
+                            className="min-h-9 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-[var(--danger-600)] hover:bg-[var(--danger-50)]"
+                          >
+                            Tolak
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-[var(--ink-muted)]">Selesai</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(pendingAction)}
+        title={
+          pendingAction?.decision === 'APPROVE'
+            ? 'Setujui Perubahan HPP?'
+            : 'Tolak Perubahan HPP?'
+        }
+        description={
+          pendingAction
+            ? `${pendingAction.req.nama_produk ?? ''} akan ${
+                pendingAction.decision === 'APPROVE'
+                  ? `diubah dari ${formatRupiah(pendingAction.req.hpp_lama)} menjadi ${formatRupiah(
+                      pendingAction.req.hpp_baru
+                    )} dan langsung memperbarui harga CRM & Sales.`
+                  : 'tetap menggunakan HPP saat ini.'
+              }`
+            : ''
+        }
+        confirmLabel={pendingAction?.decision === 'APPROVE' ? 'Ya, Setujui & Terapkan' : 'Ya, Tolak'}
+        tone={pendingAction?.decision === 'REJECT' ? 'danger' : 'primary'}
+        busy={busy}
+        onConfirm={() => void confirmDecision()}
+        onCancel={() => {
+          if (!busy) setPendingAction(null);
+        }}
+      >
+        <div>
+          <label htmlFor={notesId} className="mb-1 block text-xs font-semibold text-[var(--ink-secondary)]">
+            Catatan Keputusan (Opsional)
+          </label>
+          <input
+            id={notesId}
+            type="text"
+            value={decisionNotes}
+            onChange={(e) => setDecisionNotes(e.target.value)}
+            placeholder="Contoh: Sesuai faktur pembelian supplier"
+            className="min-h-11 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
+          />
+        </div>
+      </ConfirmDialog>
+    </section>
+  );
+}

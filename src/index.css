@@ -1,0 +1,201 @@
+@import "tailwindcss";
+
+:root {
+  --bg-page: #f4f7f5;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eef3ef;
+  --ink-primary: #0f1f17;
+  --ink-secondary: #42544a;
+  --ink-muted: #64746b;
+  --brand-700: #126a3a;
+  --brand-600: #18874b;
+  --brand-50: #edf7f1;
+  --border-subtle: #d6e0d9;
+  --border-strong: #b7c7bc;
+  --danger-600: #b91c1c;
+  --danger-50: #fef2f2;
+  --warn-700: #a16207;
+  --warn-50: #fefce8;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  background-color: var(--bg-page);
+  color: var(--ink-primary);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Accessible focus ring across all interactive elements */
+:where(a, button, input, select, textarea, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--brand-600);
+  outline-offset: 2px;
+}
+
+/* Visually hidden utility per WCAG / Modern Web Guidance */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Native <dialog> modal scrolling and backdrop lock */
+dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  padding: 0;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  max-width: min(92dvw, 560px);
+  width: 100%;
+  box-shadow: 0 24px 48px -12px rgba(15, 31, 23, 0.24);
+}
+
+dialog::backdrop {
+  background: rgba(15, 31, 23, 0.55);
+  backdrop-filter: blur(2px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Responsive semantic table container with sticky column & header */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(70dvh, 720px);
+  container-type: inline-size;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+}
+
+.pricelist-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.875rem;
+}
+
+.pricelist-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background-color: var(--brand-700);
+  color: #ffffff;
+  font-weight: 600;
+  white-space: nowrap;
+  padding: 0.75rem 0.875rem;
+  border-bottom: 1px solid #0e532d;
+  text-align: right;
+}
+
+.pricelist-table thead th:first-child {
+  inset-inline-start: 0;
+  z-index: 3;
+  text-align: left;
+}
+
+.pricelist-table tbody th[scope="row"] {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background-color: var(--bg-surface);
+  text-align: left;
+  font-weight: 600;
+  padding: 0.75rem 0.875rem;
+  border-bottom: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+  min-width: 240px;
+}
+
+.pricelist-table tbody tr:hover th[scope="row"],
+.pricelist-table tbody tr:hover td {
+  background-color: #f6fbf8;
+}
+
+.pricelist-table tbody td {
+  padding: 0.75rem 0.875rem;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: right;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+/* Container query adaptation for narrow viewports (mobile cards fallback inside table) */
+@container (width < 640px) {
+  .pricelist-table.adaptive-mobile,
+  .pricelist-table.adaptive-mobile thead,
+  .pricelist-table.adaptive-mobile tbody,
+  .pricelist-table.adaptive-mobile tr,
+  .pricelist-table.adaptive-mobile th,
+  .pricelist-table.adaptive-mobile td {
+    display: block;
+  }
+
+  .pricelist-table.adaptive-mobile thead {
+    display: none;
+  }
+
+  .pricelist-table.adaptive-mobile tbody tr {
+    margin: 0.75rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--bg-surface);
+  }
+
+  .pricelist-table.adaptive-mobile tbody th[scope="row"] {
+    position: static;
+    border-right: none;
+    background: var(--brand-50);
+    min-width: 0;
+  }
+
+  .pricelist-table.adaptive-mobile tbody td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    text-align: right;
+    white-space: normal;
+  }
+
+  .pricelist-table.adaptive-mobile tbody td[data-label]::before {
+    content: attr(data-label);
+    font-weight: 600;
+    color: var(--ink-secondary);
+    text-align: left;
+  }
+}
+
+/* Prevent iOS auto-zoom on form controls & enforce comfortable target height */
+input:not([type="checkbox"]):not([type="radio"]),
+select,
+textarea {
+  font: inherit;
+  font-size: max(1rem, 1em);
+}
