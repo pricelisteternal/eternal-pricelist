@@ -98,14 +98,13 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
 
   return (
     <section aria-labelledby="margin-heading" className="space-y-5">
-      <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="apple-card flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 id="margin-heading" className="text-lg font-bold text-[var(--ink-primary)]">
-            Setting Margin (Rp), Ongkir &amp; Persentase Channel
+          <h2 id="margin-heading" className="text-xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
+            Setting Margin, Ongkir &amp; Persentase
           </h2>
-          <p className="text-xs text-[var(--ink-secondary)]">
-            Kosongkan kotak margin jika tier qty tersebut belum boleh dijual (tidak akan muncul
-            di akun Sales/CRM).
+          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+            Kosongkan kotak margin jika tier qty tersebut belum boleh dijual di akun Sales/CRM.
           </p>
         </div>
 
@@ -113,10 +112,10 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
           type="button"
           disabled={loading || saving}
           onClick={() => setConfirmOpen(true)}
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--brand-700)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--brand-600)] disabled:opacity-50"
+          className="inline-flex min-h-10 items-center gap-2 rounded-full bg-[var(--brand-700)] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[var(--brand-600)] disabled:opacity-50"
         >
           <Save className="h-4 w-4" aria-hidden="true" />
-          Simpan Semua Setting
+          Simpan Setting
         </button>
       </div>
 

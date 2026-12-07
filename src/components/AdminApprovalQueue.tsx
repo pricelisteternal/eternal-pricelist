@@ -66,14 +66,14 @@ export function AdminApprovalQueue({
 
   return (
     <section aria-labelledby="approval-heading" className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="apple-card flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 id="approval-heading" className="text-lg font-bold text-[var(--ink-primary)]">
-            Antrean Persetujuan Perubahan HPP ({pendingCount} Menunggu)
+          <h2 id="approval-heading" className="text-xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
+            Approval Perubahan HPP ({pendingCount})
           </h2>
-          <p className="text-xs text-[var(--ink-secondary)]">
-            Setiap perubahan harga beli dari faktur pembelian maupun edit manual wajib disetujui
-            Administrator sebelum mengubah pricelist.
+          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+            Setiap perubahan harga beli dari faktur maupun edit manual wajib disetujui Administrator
+            sebelum mengubah pricelist.
           </p>
         </div>
 
@@ -81,24 +81,24 @@ export function AdminApprovalQueue({
           type="button"
           disabled={loading}
           onClick={() => void onRefresh()}
-          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-white px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+          className="inline-flex min-h-9 items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <RefreshCw className={`h-3.5 w-3.5 text-[var(--ink-muted)] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
           Muat Ulang
         </button>
       </div>
 
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Filter status approval">
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter status approval">
         {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as const).map((st) => (
           <button
             key={st}
             type="button"
             aria-pressed={statusFilter === st}
             onClick={() => setStatusFilter(st)}
-            className={`min-h-9 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+            className={`min-h-8 rounded-full px-3.5 py-1 text-xs font-medium transition ${
               statusFilter === st
-                ? 'border-[var(--brand-700)] bg-[var(--brand-700)] text-white'
-                : 'border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+                ? 'bg-[var(--ink-primary)] text-white'
+                : 'border border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
             }`}
           >
             {st === 'PENDING'

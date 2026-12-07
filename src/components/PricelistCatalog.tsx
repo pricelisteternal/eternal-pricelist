@@ -57,18 +57,20 @@ export function PricelistCatalog({
 
   return (
     <section aria-labelledby="catalog-heading" className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 lg:flex-row lg:items-end lg:justify-between">
+      <div className="apple-card flex flex-col gap-4 p-5 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h2 id="catalog-heading" className="text-lg font-bold text-[var(--ink-primary)]">
+          <h2
+            id="catalog-heading"
+            className="text-xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]"
+          >
             {isAdmin
-              ? 'Master Pricelist (HPP, Ongkir, CRM & Sales)'
+              ? 'Master Pricelist'
               : payload.role === 'CRM'
                 ? 'Pricelist Resmi CRM'
                 : 'Pricelist Resmi Sales'}
           </h2>
-          <p className="text-xs text-[var(--ink-secondary)]">
-            Menampilkan {filteredProducts.length} dari {payload.products.length} produk untuk 9 tier
-            qty.
+          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+            {filteredProducts.length} dari {payload.products.length} produk • 9 tier kuantitas
           </p>
         </div>
 
@@ -76,7 +78,7 @@ export function PricelistCatalog({
           <div className="min-w-64 flex-1">
             <label
               htmlFor={searchInputId}
-              className="mb-1 block text-xs font-semibold text-[var(--ink-secondary)]"
+              className="mb-1 block text-[11px] font-semibold text-[var(--ink-muted)]"
             >
               Cari Produk atau Kode Barang
             </label>
@@ -93,19 +95,19 @@ export function PricelistCatalog({
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}
-                placeholder="Contoh: 12 oz sa atau 100001"
-                className="min-h-11 w-full rounded-lg border border-[var(--border-strong)] bg-white py-2 pr-3 pl-9 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)]"
+                placeholder="Cari nama produk atau kode"
+                className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] py-2 pr-3 pl-9 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:bg-white"
               />
             </div>
           </div>
 
-          <div className="w-full sm:w-44">
+          <div className="w-full sm:w-40">
             <label
               htmlFor={simQtyId}
-              className="mb-1 flex items-center gap-1 text-xs font-semibold text-[var(--ink-secondary)]"
+              className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-muted)]"
             >
               <Calculator className="h-3.5 w-3.5" aria-hidden="true" />
-              Simulasi Qty Order
+              Simulasi Qty
             </label>
             <input
               id={simQtyId}
@@ -114,25 +116,25 @@ export function PricelistCatalog({
               value={simQty}
               onChange={(e) => setSimQty(e.target.value.replace(/[^0-9]/g, ''))}
               placeholder="1000"
-              className="tabular-nums min-h-11 w-full rounded-lg border border-[var(--border-strong)] bg-white px-3 py-2 text-right text-sm font-semibold text-[var(--ink-primary)]"
+              className="tabular-nums min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-3 py-2 text-right text-sm font-semibold text-[var(--ink-primary)] focus:bg-white"
             />
           </div>
         </search>
       </div>
 
       {/* Filter Kategori */}
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter kategori produk">
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter kategori produk">
         <button
           type="button"
           onClick={() => setSelectedCategory('ALL')}
           aria-pressed={selectedCategory === 'ALL'}
-          className={`min-h-9 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+          className={`min-h-8 rounded-full px-3.5 py-1 text-xs font-medium transition ${
             selectedCategory === 'ALL'
-              ? 'border-[var(--brand-700)] bg-[var(--brand-700)] text-white'
-              : 'border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+              ? 'bg-[var(--ink-primary)] text-white'
+              : 'border border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
           }`}
         >
-          Semua Kategori
+          Semua
         </button>
         {payload.categories.map((cat) => (
           <button
@@ -140,10 +142,10 @@ export function PricelistCatalog({
             type="button"
             onClick={() => setSelectedCategory(cat.id)}
             aria-pressed={selectedCategory === cat.id}
-            className={`min-h-9 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+            className={`min-h-8 rounded-full px-3.5 py-1 text-xs font-medium transition ${
               selectedCategory === cat.id
-                ? 'border-[var(--brand-700)] bg-[var(--brand-700)] text-white'
-                : 'border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+                ? 'bg-[var(--ink-primary)] text-white'
+                : 'border border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
             }`}
           >
             {cat.name}
@@ -151,26 +153,28 @@ export function PricelistCatalog({
         ))}
 
         {isAdmin && (
-          <label className="ml-auto flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ink-secondary)]">
+          <label className="ml-auto flex cursor-pointer items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1 text-xs font-medium text-[var(--ink-secondary)]">
             <input
               type="checkbox"
               checked={onlyMissingHpp}
               onChange={(e) => setOnlyMissingHpp(e.target.checked)}
-              className="h-4 w-4 accent-[var(--brand-700)]"
+              className="h-3.5 w-3.5 accent-[var(--brand-700)]"
             />
             HPP Belum Diisi Saja
           </label>
         )}
       </div>
 
-      {/* Tabel Semantik Pricelist (Desktop sticky + Container query adaptif untuk layar sempit) */}
+      {/* Tabel Semantik Pricelist */}
       {filteredProducts.length === 0 ? (
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-white p-10 text-center">
+        <div className="apple-card p-12 text-center">
           <p className="text-sm font-semibold text-[var(--ink-primary)]">
-            Produk tidak ditemukan.
+            Belum ada produk ditampilkan
           </p>
-          <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-            Coba kata kunci lain atau pilih filter Semua Kategori.
+          <p className="mt-1 text-xs text-[var(--ink-muted)]">
+            {payload.products.length === 0
+              ? 'Tambahkan produk atau import daftar barang Accurate lewat tab Kelola HPP & Import Excel.'
+              : 'Coba kata kunci lain atau pilih kategori Semua.'}
           </p>
         </div>
       ) : (

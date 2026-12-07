@@ -326,25 +326,25 @@ export function AdminHppManager({
   }
 
   return (
-    <section aria-labelledby="hpp-manager-heading" className="space-y-6">
-      <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:flex-row sm:items-center sm:justify-between">
+    <section aria-labelledby="hpp-manager-heading" className="space-y-5">
+      <div className="apple-card flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 id="hpp-manager-heading" className="text-lg font-bold text-[var(--ink-primary)]">
-            Kelola Produk, HPP Beli &amp; Import Excel Accurate
+          <h2 id="hpp-manager-heading" className="text-xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
+            Kelola Produk &amp; Import Excel Accurate
           </h2>
-          <p className="text-xs text-[var(--ink-secondary)]">
+          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
             Import daftar barang resmi dari Accurate Online atau ajukan perubahan harga beli dari
-            faktur pembelian ke Antrean Approval Administrator.
+            faktur ke Approval Administrator.
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => setShowNewForm((prev) => !prev)}
-          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-[var(--brand-700)] px-3.5 py-2 text-xs font-bold text-white hover:bg-[var(--brand-600)]"
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-[var(--brand-700)] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[var(--brand-600)]"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
-          Tambah Produk Baru
+          Tambah Produk
         </button>
       </div>
 

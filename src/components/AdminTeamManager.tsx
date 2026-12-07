@@ -63,8 +63,16 @@ export function AdminTeamManager({
 
   async function handleCreateUser(e: React.FormEvent) {
     e.preventDefault();
-    if (!nama.trim() || !username.trim() || password.length < 6) {
-      setErrorMsg('Nama, username, dan password minimal 6 karakter wajib diisi.');
+    if (!nama.trim() || !username.trim()) {
+      setErrorMsg('Nama dan username wajib diisi.');
+      return;
+    }
+    if (!email.trim() && password.length < 6) {
+      setErrorMsg('Password minimal 6 karakter wajib diisi jika email Google tidak diisi.');
+      return;
+    }
+    if (password && password.length < 6) {
+      setErrorMsg('Password minimal 6 karakter.');
       return;
     }
 
@@ -75,7 +83,7 @@ export function AdminTeamManager({
         nama: nama.trim(),
         username: username.trim(),
         email: email.trim() || undefined,
-        password,
+        password: password || undefined,
         role,
         branch_id: branchId || null,
       });
@@ -110,15 +118,15 @@ export function AdminTeamManager({
   }
 
   return (
-    <section aria-labelledby="team-heading" className="space-y-6">
-      <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:flex-row sm:items-center sm:justify-between">
+    <section aria-labelledby="team-heading" className="space-y-5">
+      <div className="apple-card flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 id="team-heading" className="text-lg font-bold text-[var(--ink-primary)]">
-            Kelola Tim &amp; Cabang (Khusus Administrator)
+          <h2 id="team-heading" className="text-xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
+            Kelola Tim &amp; Cabang
           </h2>
-          <p className="text-xs text-[var(--ink-secondary)]">
-            Tambahkan anggota baru dan tentukan rolenya (Administrator, CRM, atau Sales). Cabang
-            bersifat opsional dan dinamis.
+          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+            Tambahkan anggota dan whitelist email Google (Administrator, CRM, atau Sales). Cabang
+            bersifat opsional.
           </p>
         </div>
 
@@ -126,9 +134,9 @@ export function AdminTeamManager({
           type="button"
           disabled={loading}
           onClick={() => void onRefresh()}
-          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-white px-3.5 py-2 text-xs font-semibold hover:bg-[var(--bg-subtle)]"
+          className="inline-flex min-h-9 items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <RefreshCw className={`h-3.5 w-3.5 text-[var(--ink-muted)] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
           Muat Ulang
         </button>
       </div>
@@ -189,32 +197,31 @@ export function AdminTeamManager({
 
             <div>
               <label htmlFor={emailId} className="mb-1 block text-xs font-semibold">
-                Email (Opsional)
+                Email Google / Whitelist (Opsional)
               </label>
               <input
                 id={emailId}
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="Kosongkan jika pakai username saja"
-                className="min-h-11 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
+                placeholder="nama@gmail.com (untuk Login Google)"
+                className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] px-3 py-2 text-sm"
               />
             </div>
 
             <div>
               <label htmlFor={passwordId} className="mb-1 block text-xs font-semibold">
-                Password Awal (Min. 6 Karakter) <span aria-hidden="true">*</span>
+                Password Awal (Opsional jika pakai Google)
               </label>
               <input
                 id={passwordId}
                 type="password"
-                required
                 minLength={6}
                 autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Minimal 6 karakter"
-                className="min-h-11 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
+                placeholder="Kosongkan jika login via Google"
+                className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] px-3 py-2 text-sm"
               />
             </div>
 

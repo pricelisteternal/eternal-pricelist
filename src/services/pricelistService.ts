@@ -343,6 +343,23 @@ export async function signInWithIdentifier(identifier: string, password: string)
   return profile;
 }
 
+export async function signInWithGoogle(): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Login dengan Google hanya aktif setelah terhubung ke Supabase.');
+  }
+  const redirectTo = `${window.location.origin}${window.location.pathname}`;
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo,
+      queryParams: {
+        prompt: 'select_account',
+      },
+    },
+  });
+  if (error) throw new Error(error.message);
+}
+
 export async function signOut(): Promise<void> {
   if (!isSupabaseConfigured || !supabase) {
     demoCurrentUserId = null;
@@ -351,14 +368,20 @@ export async function signOut(): Promise<void> {
   await supabase.auth.signOut();
 }
 
-export async function fetchCurrentProfile(): Promise<Profile | null> {
+export interface AuthSessionResult {
+  profile: Profile | null;
+  rejectedReason: string | null;
+}
+
+export async function checkCurrentSession(): Promise<AuthSessionResult> {
   if (!isSupabaseConfigured || !supabase) {
-    if (!demoCurrentUserId) return null;
-    return demoStore.profiles.find((p) => p.id === demoCurrentUserId && p.is_active) ?? null;
+    if (!demoCurrentUserId) return { profile: null, rejectedReason: null };
+    const found = demoStore.profiles.find((p) => p.id === demoCurrentUserId && p.is_active) ?? null;
+    return { profile: found, rejectedReason: null };
   }
 
   const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) return null;
+  if (!userData.user) return { profile: null, rejectedReason: null };
 
   const { data, error } = await supabase
     .from('profiles')
@@ -366,19 +389,34 @@ export async function fetchCurrentProfile(): Promise<Profile | null> {
     .eq('id', userData.user.id)
     .single();
 
-  if (error || !data) return null;
+  if (error || !data || !data.is_active) {
+    const emailLabel = userData.user.email ? ` (${userData.user.email})` : '';
+    await supabase.auth.signOut();
+    return {
+      profile: null,
+      rejectedReason: `Akun${emailLabel} belum didaftarkan atau dinonaktifkan oleh Administrator.`,
+    };
+  }
 
   const rawBranch = (data as unknown as { branches?: { name: string } | null }).branches;
   return {
-    id: data.id,
-    nama: data.nama,
-    username: data.username,
-    email: data.email,
-    role: data.role as UserRole,
-    branch_id: data.branch_id,
-    branch_name: rawBranch?.name ?? null,
-    is_active: data.is_active,
+    profile: {
+      id: data.id,
+      nama: data.nama,
+      username: data.username,
+      email: data.email,
+      role: data.role as UserRole,
+      branch_id: data.branch_id,
+      branch_name: rawBranch?.name ?? null,
+      is_active: data.is_active,
+    },
+    rejectedReason: null,
   };
+}
+
+export async function fetchCurrentProfile(): Promise<Profile | null> {
+  const res = await checkCurrentSession();
+  return res.profile;
 }
 
 export async function fetchPricelist(): Promise<PricelistPayload> {
@@ -748,7 +786,7 @@ export async function createTeamMember(params: {
   nama: string;
   username: string;
   email?: string;
-  password: string;
+  password?: string;
   role: UserRole;
   branch_id: string | null;
 }): Promise<void> {

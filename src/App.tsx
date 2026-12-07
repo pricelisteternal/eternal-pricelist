@@ -16,8 +16,8 @@ import type {
   Profile,
 } from './types/pricing';
 import {
+  checkCurrentSession,
   fetchBranches,
-  fetchCurrentProfile,
   fetchHppChangeRequests,
   fetchPricelist,
   fetchTeamProfiles,
@@ -36,6 +36,7 @@ type AdminTab = 'catalog' | 'approval' | 'hpp' | 'margin' | 'team';
 export function App() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [booting, setBooting] = useState(true);
+  const [authRejectMsg, setAuthRejectMsg] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<AdminTab>('catalog');
 
   const [payload, setPayload] = useState<PricelistPayload | null>(null);
@@ -80,12 +81,13 @@ export function App() {
 
   useEffect(() => {
     let mounted = true;
-    fetchCurrentProfile()
-      .then((p) => {
+    checkCurrentSession()
+      .then((res) => {
         if (!mounted) return;
-        setProfile(p);
-        if (p) {
-          void loadWorkspaceData(p);
+        setProfile(res.profile);
+        setAuthRejectMsg(res.rejectedReason);
+        if (res.profile) {
+          void loadWorkspaceData(res.profile);
         }
       })
       .finally(() => {
@@ -97,6 +99,7 @@ export function App() {
   }, [loadWorkspaceData]);
 
   async function handleLoginSuccess(loggedProfile: Profile) {
+    setAuthRejectMsg(null);
     setProfile(loggedProfile);
     setActiveTab('catalog');
     await loadWorkspaceData(loggedProfile);
@@ -115,13 +118,18 @@ export function App() {
   if (booting) {
     return (
       <main className="flex min-h-dvh items-center justify-center">
-        <p className="text-sm font-semibold text-[var(--ink-secondary)]">Memuat sistem...</p>
+        <p className="text-sm font-medium text-[var(--ink-muted)]">Memuat sistem...</p>
       </main>
     );
   }
 
   if (!profile) {
-    return <LoginView onSuccess={(p) => void handleLoginSuccess(p)} />;
+    return (
+      <LoginView
+        initialError={authRejectMsg}
+        onSuccess={(p) => void handleLoginSuccess(p)}
+      />
+    );
   }
 
   const isAdmin = profile.role === 'ADMINISTRATOR';
@@ -134,44 +142,42 @@ export function App() {
       </a>
 
       <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="inline-block h-2.5 w-2.5 rounded-full bg-[var(--brand-600)]" />
-              <span className="text-xs font-bold tracking-wider text-[var(--brand-700)] uppercase">
-                Eternal Internal Pricelist
-              </span>
-              {!isSupabaseConfigured && (
-                <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                  PREVIEW LOKAL
-                </span>
-              )}
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-5 py-3 sm:px-8">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--brand-700)] text-xs font-bold text-white">
+              ET
             </div>
-            <h1 className="text-xl font-extrabold tracking-tight text-[var(--ink-primary)]">
-              {profile.nama}
-            </h1>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-[15px] font-bold tracking-[-0.015em] text-[var(--ink-primary)]">
+                  Eternal Pricelist
+                </h1>
+                {!isSupabaseConfigured && (
+                  <span className="rounded-full bg-[var(--warn-50)] px-2 py-0.5 text-[10px] font-semibold text-[var(--warn-700)]">
+                    PREVIEW
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-[var(--ink-muted)]">
+                {profile.nama}
+                {profile.branch_name ? ` • ${profile.branch_name}` : ''}
+              </p>
+            </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="text-right text-xs">
-              <span className="inline-block rounded-md bg-[var(--brand-50)] px-2.5 py-1 font-bold text-[var(--brand-700)]">
-                {profile.role}
-              </span>
-              {profile.branch_name && (
-                <span className="ml-1.5 inline-block rounded-md bg-[var(--bg-subtle)] px-2.5 py-1 font-semibold text-[var(--ink-secondary)]">
-                  {profile.branch_name}
-                </span>
-              )}
-            </div>
+          <div className="flex items-center gap-2.5">
+            <span className="rounded-full bg-[var(--bg-subtle)] px-3 py-1 text-[11px] font-semibold tracking-wide text-[var(--ink-secondary)]">
+              {profile.role}
+            </span>
 
             <button
               type="button"
               disabled={loadingData}
               onClick={() => void loadWorkspaceData(profile)}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] transition hover:bg-[var(--bg-subtle)] disabled:opacity-50"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${loadingData ? 'animate-spin' : ''}`}
+                className={`h-3.5 w-3.5 text-[var(--ink-muted)] ${loadingData ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
               Refresh
@@ -180,7 +186,7 @@ export function App() {
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--danger-600)] hover:bg-[var(--danger-50)]"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--danger-600)] transition hover:bg-[var(--danger-50)]"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               Keluar
@@ -189,108 +195,109 @@ export function App() {
         </div>
 
         {isAdmin && (
-          <nav
-            aria-label="Navigasi Administrator"
-            className="mx-auto flex max-w-[1440px] gap-1 overflow-x-auto border-t border-[var(--border-subtle)] px-4 py-2 sm:px-6"
-          >
-            <button
-              type="button"
-              aria-current={activeTab === 'catalog' ? 'page' : undefined}
-              onClick={() => setActiveTab('catalog')}
-              className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
-                activeTab === 'catalog'
-                  ? 'bg-[var(--brand-700)] text-white'
-                  : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
-              }`}
+          <div className="mx-auto max-w-[1440px] px-5 pb-3 sm:px-8">
+            <nav
+              aria-label="Navigasi Administrator"
+              className="inline-flex max-w-full gap-1 overflow-x-auto rounded-xl bg-[var(--bg-track)] p-1"
             >
-              <Tags className="h-4 w-4" aria-hidden="true" />
-              Master Pricelist
-            </button>
+              <button
+                type="button"
+                aria-current={activeTab === 'catalog' ? 'page' : undefined}
+                onClick={() => setActiveTab('catalog')}
+                className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                  activeTab === 'catalog'
+                    ? 'bg-white text-[var(--ink-primary)] shadow-xs'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <Tags className="h-3.5 w-3.5" aria-hidden="true" />
+                Master Pricelist
+              </button>
 
-            <button
-              type="button"
-              aria-current={activeTab === 'approval' ? 'page' : undefined}
-              onClick={() => setActiveTab('approval')}
-              className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
-                activeTab === 'approval'
-                  ? 'bg-[var(--brand-700)] text-white'
-                  : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
-              }`}
-            >
-              <CheckSquare className="h-4 w-4" aria-hidden="true" />
-              Approval Harga
-              {pendingApprovalCount > 0 && (
-                <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-extrabold text-amber-950">
-                  {pendingApprovalCount}
-                </span>
-              )}
-            </button>
+              <button
+                type="button"
+                aria-current={activeTab === 'approval' ? 'page' : undefined}
+                onClick={() => setActiveTab('approval')}
+                className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                  activeTab === 'approval'
+                    ? 'bg-white text-[var(--ink-primary)] shadow-xs'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                Approval Harga
+                {pendingApprovalCount > 0 && (
+                  <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-amber-950">
+                    {pendingApprovalCount}
+                  </span>
+                )}
+              </button>
 
-            <button
-              type="button"
-              aria-current={activeTab === 'hpp' ? 'page' : undefined}
-              onClick={() => setActiveTab('hpp')}
-              className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
-                activeTab === 'hpp'
-                  ? 'bg-[var(--brand-700)] text-white'
-                  : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
-              }`}
-            >
-              <Upload className="h-4 w-4" aria-hidden="true" />
-              Kelola HPP &amp; Import Excel
-            </button>
+              <button
+                type="button"
+                aria-current={activeTab === 'hpp' ? 'page' : undefined}
+                onClick={() => setActiveTab('hpp')}
+                className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                  activeTab === 'hpp'
+                    ? 'bg-white text-[var(--ink-primary)] shadow-xs'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                Kelola HPP &amp; Import Excel
+              </button>
 
-            <button
-              type="button"
-              aria-current={activeTab === 'margin' ? 'page' : undefined}
-              onClick={() => setActiveTab('margin')}
-              className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
-                activeTab === 'margin'
-                  ? 'bg-[var(--brand-700)] text-white'
-                  : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
-              }`}
-            >
-              <Sliders className="h-4 w-4" aria-hidden="true" />
-              Setting Margin &amp; %
-            </button>
+              <button
+                type="button"
+                aria-current={activeTab === 'margin' ? 'page' : undefined}
+                onClick={() => setActiveTab('margin')}
+                className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                  activeTab === 'margin'
+                    ? 'bg-white text-[var(--ink-primary)] shadow-xs'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <Sliders className="h-3.5 w-3.5" aria-hidden="true" />
+                Setting Margin &amp; %
+              </button>
 
-            <button
-              type="button"
-              aria-current={activeTab === 'team' ? 'page' : undefined}
-              onClick={() => setActiveTab('team')}
-              className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
-                activeTab === 'team'
-                  ? 'bg-[var(--brand-700)] text-white'
-                  : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
-              }`}
-            >
-              <Users className="h-4 w-4" aria-hidden="true" />
-              Kelola Tim &amp; Cabang
-            </button>
-          </nav>
+              <button
+                type="button"
+                aria-current={activeTab === 'team' ? 'page' : undefined}
+                onClick={() => setActiveTab('team')}
+                className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                  activeTab === 'team'
+                    ? 'bg-white text-[var(--ink-primary)] shadow-xs'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                Kelola Tim &amp; Cabang
+              </button>
+            </nav>
+          </div>
         )}
       </header>
 
-      {/* Polite status live region untuk notifikasi non-kritis */}
-      <div aria-live="polite" className="mx-auto max-w-[1440px] px-4 pt-3 sm:px-6">
+      <div aria-live="polite" className="mx-auto max-w-[1440px] px-5 pt-3 sm:px-8">
         {toastMsg && (
-          <div className="rounded-xl border border-emerald-200 bg-[var(--brand-50)] px-4 py-2.5 text-sm font-semibold text-[var(--brand-700)]">
+          <div className="rounded-xl border border-emerald-200 bg-[var(--brand-50)] px-4 py-2.5 text-xs font-semibold text-[var(--brand-700)]">
             {toastMsg}
           </div>
         )}
       </div>
 
-      <main id="main-content" tabIndex={-1} className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-[1440px] px-5 py-6 sm:px-8">
         {dataError && (
           <div
             role="alert"
-            className="mb-6 flex items-center justify-between gap-4 rounded-xl border border-red-200 bg-[var(--danger-50)] p-4 text-sm text-[var(--danger-600)]"
+            className="mb-6 flex items-center justify-between gap-4 rounded-2xl border border-red-200 bg-[var(--danger-50)] p-4 text-sm text-[var(--danger-600)]"
           >
             <span className="font-medium">{dataError}</span>
             <button
               type="button"
               onClick={() => void loadWorkspaceData(profile)}
-              className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-bold"
+              className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold"
             >
               Coba Lagi
             </button>
@@ -298,7 +305,7 @@ export function App() {
         )}
 
         {loadingData && !payload ? (
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-white p-12 text-center text-sm text-[var(--ink-secondary)]">
+          <div className="apple-card p-12 text-center text-sm text-[var(--ink-muted)]">
             Mengambil data pricelist terbaru...
           </div>
         ) : payload ? (

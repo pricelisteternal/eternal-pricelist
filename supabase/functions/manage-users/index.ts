@@ -1,8 +1,6 @@
 // Supabase Edge Function: manage-users
-// Memungkinkan ADMINISTRATOR menambah user baru, mengubah role/cabang, mengaktifkan/menonaktifkan akun, atau reset password
-// tanpa harus membuka dashboard Supabase.
-//
-// Deploy: supabase functions deploy manage-users
+// Memungkinkan ADMINISTRATOR menambah user baru (termasuk whitelist email untuk Login Google),
+// mengubah role/cabang, mengaktifkan/menonaktifkan akun, atau reset password.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 
@@ -34,7 +32,6 @@ Deno.serve(async (req) => {
       return jsonResponse(401, { error: 'Authorization header diperlukan.' });
     }
 
-    // 1. Verifikasi caller menggunakan JWT user yang sedang login
     const callerClient = createClient(supabaseUrl, anonKey, {
       global: { headers: { Authorization: authHeader } },
     });
@@ -46,7 +43,6 @@ Deno.serve(async (req) => {
 
     const adminClient = createClient(supabaseUrl, serviceRoleKey);
 
-    // 2. Pastikan caller berstatus ADMINISTRATOR aktif di public.profiles
     const { data: callerProfile, error: profileErr } = await adminClient
       .from('profiles')
       .select('id, role, is_active')
@@ -64,31 +60,70 @@ Deno.serve(async (req) => {
       const nama = String(payload.nama ?? '').trim();
       const username = String(payload.username ?? '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
       const rawEmail = String(payload.email ?? '').trim().toLowerCase();
+      const hasRealEmail = Boolean(rawEmail);
       const email = rawEmail || `${username}@eternal.internal`;
-      const password = String(payload.password ?? '');
+      const rawPassword = String(payload.password ?? '');
       const role = String(payload.role ?? '').toUpperCase();
       const branchId = payload.branch_id ? String(payload.branch_id) : null;
 
-      if (!nama || !username || password.length < 6) {
-        return jsonResponse(400, { error: 'Nama, username, dan password (minimal 6 karakter) wajib diisi.' });
+      if (!nama || !username) {
+        return jsonResponse(400, { error: 'Nama dan username wajib diisi.' });
+      }
+      if (!hasRealEmail && rawPassword.length < 6) {
+        return jsonResponse(400, {
+          error: 'Password minimal 6 karakter wajib diisi jika email Google tidak diisi.',
+        });
+      }
+      if (rawPassword && rawPassword.length < 6) {
+        return jsonResponse(400, { error: 'Password minimal 6 karakter.' });
       }
       if (!['ADMINISTRATOR', 'CRM', 'SALES'].includes(role)) {
         return jsonResponse(400, { error: 'Role harus ADMINISTRATOR, CRM, atau SALES.' });
       }
 
+      const effectivePassword =
+        rawPassword || `${crypto.randomUUID()}-${crypto.randomUUID()}`;
+
+      let userId: string | null = null;
+      let createdNewAuth = false;
+
       const { data: created, error: createErr } = await adminClient.auth.admin.createUser({
         email,
-        password,
+        password: effectivePassword,
         email_confirm: true,
         app_metadata: { role },
       });
 
-      if (createErr || !created.user) {
+      if (!createErr && created.user) {
+        userId = created.user.id;
+        createdNewAuth = true;
+      } else if (
+        createErr &&
+        createErr.message.toLowerCase().includes('already')
+      ) {
+        // Jika user sempat mencoba Login Google sebelum didaftarkan Admin, tautkan ke auth user yang ada
+        const { data: listData, error: listErr } = await adminClient.auth.admin.listUsers({
+          perPage: 1000,
+        });
+        if (listErr) return jsonResponse(400, { error: createErr.message });
+        const matched = listData.users.find(
+          (u) => (u.email ?? '').toLowerCase() === email
+        );
+        if (!matched) return jsonResponse(400, { error: createErr.message });
+        userId = matched.id;
+
+        if (rawPassword) {
+          await adminClient.auth.admin.updateUserById(userId, {
+            password: rawPassword,
+            email_confirm: true,
+          });
+        }
+      } else {
         return jsonResponse(400, { error: createErr?.message ?? 'Gagal membuat akun auth.' });
       }
 
       const { error: insertErr } = await adminClient.from('profiles').insert({
-        id: created.user.id,
+        id: userId,
         nama,
         username,
         email,
@@ -98,11 +133,13 @@ Deno.serve(async (req) => {
       });
 
       if (insertErr) {
-        await adminClient.auth.admin.deleteUser(created.user.id);
+        if (createdNewAuth && userId) {
+          await adminClient.auth.admin.deleteUser(userId);
+        }
         return jsonResponse(400, { error: insertErr.message });
       }
 
-      return jsonResponse(200, { success: true, id: created.user.id, email });
+      return jsonResponse(200, { success: true, id: userId, email });
     }
 
     if (action === 'update_user') {
