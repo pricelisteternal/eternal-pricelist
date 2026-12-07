@@ -74,8 +74,8 @@ export function PricelistCatalog({
           </p>
         </div>
 
-        <search className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="min-w-64 flex-1">
+        <search className="flex w-full flex-col gap-3 sm:flex-row sm:items-end lg:w-auto">
+          <div className="w-full min-w-0 sm:min-w-60 sm:flex-1">
             <label
               htmlFor={searchInputId}
               className="mb-1 block text-[11px] font-semibold text-[var(--ink-muted)]"

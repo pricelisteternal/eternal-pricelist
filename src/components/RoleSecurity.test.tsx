@@ -12,6 +12,7 @@ import { resetDemoStore } from '../services/pricelistService';
 
 describe('Role-based access control & approval workflow', () => {
   beforeEach(() => {
+    localStorage.clear();
     resetDemoStore();
   });
 
@@ -99,5 +100,45 @@ describe('Role-based access control & approval workflow', () => {
     await waitFor(() => {
       expect(screen.getByText('305')).toBeInTheDocument();
     });
+  }, 15000);
+
+  it('supports slideable desktop sidebar and modal-based team management', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const usernameInput = await screen.findByLabelText(/Username atau Email/i);
+    await user.type(usernameInput, 'admin');
+    await user.type(screen.getByLabelText(/^Password$/i), '123456');
+    await user.click(screen.getByRole('button', { name: /^Masuk$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /^Master Pricelist$/i })).toBeInTheDocument();
+    });
+
+    const toggleSidebarBtn = screen.getByRole('button', { name: /Tutup sidebar/i });
+    expect(toggleSidebarBtn).toHaveAttribute('aria-expanded', 'true');
+    await user.click(toggleSidebarBtn);
+
+    const reopenSidebarBtn = screen.getByRole('button', { name: /Buka sidebar/i });
+    expect(reopenSidebarBtn).toHaveAttribute('aria-expanded', 'false');
+    await user.click(reopenSidebarBtn);
+
+    await user.click(screen.getByRole('button', { name: /Kelola Tim & Cabang/i }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { level: 2, name: /Kelola Tim & Cabang/i })
+      ).toBeInTheDocument();
+    });
+
+    // Creation form is hidden inside closed modal until clicked
+    expect(screen.queryByRole('heading', { name: /Tambah Anggota Baru/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Tambah Anggota/i }));
+    expect(screen.getByRole('heading', { name: /Tambah Anggota Baru/i })).toBeInTheDocument();
+
+    // Switch between Google login mode and Username/Password mode
+    expect(screen.getByLabelText(/Email Google \(Whitelist\)/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Username & Password/i }));
+    expect(screen.getByLabelText(/Password Awal/i)).toBeInTheDocument();
   }, 15000);
 });

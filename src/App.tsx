@@ -3,6 +3,8 @@ import {
   CheckSquare,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   RefreshCw,
   Sliders,
   Tags,
@@ -41,6 +43,13 @@ export function App() {
   const [authRejectMsg, setAuthRejectMsg] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<AdminTab>('catalog');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('eternal_sidebar_open') !== 'false';
+    } catch {
+      return true;
+    }
+  });
 
   const [payload, setPayload] = useState<PricelistPayload | null>(null);
   const [requests, setRequests] = useState<HppChangeRequest[]>([]);
@@ -53,6 +62,19 @@ export function App() {
 
   const drawerRef = useRef<HTMLDialogElement>(null);
   const drawerId = useId();
+  const desktopSidebarId = useId();
+
+  const toggleDesktopSidebar = useCallback(() => {
+    setDesktopSidebarOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('eternal_sidebar_open', String(next));
+      } catch {
+        // Ignore storage errors in restricted environments
+      }
+      return next;
+    });
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -331,12 +353,26 @@ export function App() {
         Lewati ke konten utama
       </a>
 
-      {/* Sidebar Kiri Tetap untuk Desktop (>= 1024px) */}
-      <aside className="hidden lg:sticky lg:top-0 lg:block lg:h-dvh lg:w-64 lg:shrink-0 lg:border-r lg:border-[var(--border-subtle)] lg:bg-[var(--bg-sidebar)]">
-        {renderSidebarContent(profile, false)}
+      {/* Sidebar Kiri Slideable untuk Desktop (>= 1024px) */}
+      <aside
+        id={desktopSidebarId}
+        aria-hidden={!desktopSidebarOpen}
+        className={`hidden lg:sticky lg:top-0 lg:block lg:h-dvh lg:shrink-0 lg:overflow-hidden lg:bg-[var(--bg-sidebar)] lg:transition-[width,opacity,visibility] lg:duration-200 lg:ease-out ${
+          desktopSidebarOpen
+            ? 'lg:visible lg:w-64 lg:border-r lg:border-[var(--border-subtle)] lg:opacity-100'
+            : 'lg:pointer-events-none lg:invisible lg:w-0 lg:border-r-0 lg:opacity-0'
+        }`}
+      >
+        <div
+          className={`h-full w-64 transition-transform duration-200 ease-out ${
+            desktopSidebarOpen ? 'translate-x-0' : '-translate-x-6'
+          }`}
+        >
+          {renderSidebarContent(profile, false)}
+        </div>
       </aside>
 
-      {/* Drawer Navigasi untuk Layar Kecil (< 1024px) */}
+      {/* Drawer Navigasi Slide untuk Layar Kecil (< 1024px) */}
       <dialog
         ref={drawerRef}
         id={drawerId}
@@ -351,28 +387,44 @@ export function App() {
 
       {/* Area Konten Utama */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Header Ringkas (Tombol menu di layar kecil + Judul halaman di desktop) */}
-        <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 sm:px-6 lg:px-8">
+        {/* Header Ringkas (Tombol slide sidebar di desktop + Tombol drawer di layar kecil) */}
+        <header className="sticky top-0 z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-4 py-3 backdrop-blur-sm sm:px-6 lg:px-8">
           <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
                 aria-label="Buka menu"
                 aria-expanded={drawerOpen}
                 aria-controls={drawerId}
                 onClick={() => setDrawerOpen(true)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-white text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] lg:hidden"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-white text-[var(--ink-primary)] transition hover:bg-[var(--bg-subtle)] lg:hidden"
               >
                 <Menu className="h-5 w-5" aria-hidden="true" />
               </button>
 
-              <div>
-                <h1 className="text-lg font-bold tracking-tight text-[var(--ink-primary)] sm:text-xl">
+              <button
+                type="button"
+                aria-label={desktopSidebarOpen ? 'Tutup sidebar' : 'Buka sidebar'}
+                aria-expanded={desktopSidebarOpen}
+                aria-controls={desktopSidebarId}
+                title={desktopSidebarOpen ? 'Geser tutup sidebar' : 'Geser buka sidebar'}
+                onClick={toggleDesktopSidebar}
+                className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-white text-[var(--ink-muted)] transition hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] lg:flex"
+              >
+                {desktopSidebarOpen ? (
+                  <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+
+              <div className="min-w-0">
+                <h1 className="truncate text-lg font-bold tracking-tight text-[var(--ink-primary)] sm:text-xl">
                   {isAdmin
                     ? navItems.find((i) => i.id === activeTab)?.label ?? 'Master Pricelist'
                     : `Pricelist ${profile.role}`}
                 </h1>
-                <p className="text-xs text-[var(--ink-muted)]">
+                <p className="truncate text-xs text-[var(--ink-muted)]">
                   Portal Harga Internal Eternal • {profile.nama}
                 </p>
               </div>
@@ -406,7 +458,7 @@ export function App() {
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1320px] flex-1 space-y-5 px-4 py-5 sm:px-6 lg:px-8"
+          className="mx-auto w-full max-w-[1320px] min-w-0 flex-1 space-y-5 px-4 py-5 sm:px-6 lg:px-8"
         >
           {dataError && (
             <div
