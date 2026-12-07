@@ -74,7 +74,7 @@ export function PricelistCatalog({
           </p>
         </div>
 
-        <search className="flex w-full flex-col gap-3 sm:flex-row sm:items-end lg:w-auto">
+        <div role="search" className="flex w-full flex-col gap-3 sm:flex-row sm:items-end lg:w-auto">
           <div className="w-full min-w-0 sm:min-w-60 sm:flex-1">
             <label
               htmlFor={searchInputId}
@@ -119,7 +119,7 @@ export function PricelistCatalog({
               className="tabular-nums min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-3 py-2 text-right text-sm font-semibold text-[var(--ink-primary)] focus:bg-white"
             />
           </div>
-        </search>
+        </div>
       </div>
 
       {/* Filter Kategori */}

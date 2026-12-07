@@ -146,15 +146,66 @@ Deno.serve(async (req) => {
       const userId = String(payload.user_id ?? '');
       if (!userId) return jsonResponse(400, { error: 'user_id wajib diisi.' });
 
+      const { data: existingProfile, error: existingErr } = await adminClient
+        .from('profiles')
+        .select('id, username, email, role')
+        .eq('id', userId)
+        .single();
+
+      if (existingErr || !existingProfile) {
+        return jsonResponse(404, { error: 'Profil anggota tidak ditemukan.' });
+      }
+
       const updates: Record<string, unknown> = {};
-      if (payload.nama !== undefined) updates.nama = String(payload.nama).trim();
+      if (payload.nama !== undefined) {
+        const cleanNama = String(payload.nama).trim();
+        if (!cleanNama) return jsonResponse(400, { error: 'Nama lengkap tidak boleh kosong.' });
+        updates.nama = cleanNama;
+      }
+
+      const nextUsername =
+        payload.username !== undefined
+          ? String(payload.username).trim().toLowerCase().replace(/[^a-z0-9._-]/g, '')
+          : existingProfile.username;
+
+      if (payload.username !== undefined) {
+        if (!nextUsername) return jsonResponse(400, { error: 'Username tidak valid.' });
+        updates.username = nextUsername;
+      }
+
+      let nextAuthEmail: string | undefined;
+      if (payload.email !== undefined) {
+        const rawEmail = String(payload.email ?? '').trim().toLowerCase();
+        if (rawEmail && !rawEmail.includes('@')) {
+          return jsonResponse(400, { error: 'Format email tidak valid.' });
+        }
+        const resolvedEmail = rawEmail || `${nextUsername}@eternal.internal`;
+        updates.email = resolvedEmail;
+        if (resolvedEmail !== existingProfile.email) {
+          nextAuthEmail = resolvedEmail;
+        }
+      } else if (
+        payload.username !== undefined &&
+        (existingProfile.email ?? '').endsWith('@eternal.internal')
+      ) {
+        const resolvedInternal = `${nextUsername}@eternal.internal`;
+        if (resolvedInternal !== existingProfile.email) {
+          updates.email = resolvedInternal;
+          nextAuthEmail = resolvedInternal;
+        }
+      }
+
       if (payload.role !== undefined) {
         const role = String(payload.role).toUpperCase();
         if (!['ADMINISTRATOR', 'CRM', 'SALES'].includes(role)) {
           return jsonResponse(400, { error: 'Role tidak valid.' });
         }
+        if (userId === callerProfile.id && role !== 'ADMINISTRATOR') {
+          return jsonResponse(400, { error: 'Anda tidak dapat menurunkan role akun sendiri.' });
+        }
         updates.role = role;
       }
+
       if (payload.branch_id !== undefined) updates.branch_id = payload.branch_id || null;
       if (payload.is_active !== undefined) updates.is_active = Boolean(payload.is_active);
 
@@ -162,14 +213,49 @@ Deno.serve(async (req) => {
         return jsonResponse(400, { error: 'Anda tidak dapat menonaktifkan akun sendiri.' });
       }
 
-      const { error: upErr } = await adminClient.from('profiles').update(updates).eq('id', userId);
-      if (upErr) return jsonResponse(400, { error: upErr.message });
+      const rawPassword = payload.password !== undefined ? String(payload.password) : '';
+      if (rawPassword && rawPassword.length < 6) {
+        return jsonResponse(400, { error: 'Password minimal 6 karakter.' });
+      }
 
-      if (payload.password && String(payload.password).length >= 6) {
-        const { error: pwErr } = await adminClient.auth.admin.updateUserById(userId, {
-          password: String(payload.password),
-        });
-        if (pwErr) return jsonResponse(400, { error: pwErr.message });
+      const authPatch: {
+        email?: string;
+        email_confirm?: boolean;
+        password?: string;
+        app_metadata?: Record<string, unknown>;
+      } = {};
+      if (nextAuthEmail) {
+        authPatch.email = nextAuthEmail;
+        authPatch.email_confirm = true;
+      }
+      if (rawPassword) {
+        authPatch.password = rawPassword;
+      }
+      if (updates.role) {
+        authPatch.app_metadata = { role: updates.role };
+      }
+
+      if (Object.keys(updates).length > 0) {
+        const { error: upErr } = await adminClient.from('profiles').update(updates).eq('id', userId);
+        if (upErr) return jsonResponse(400, { error: upErr.message });
+      }
+
+      if (Object.keys(authPatch).length > 0) {
+        const { error: authUpErr } = await adminClient.auth.admin.updateUserById(userId, authPatch);
+        if (authUpErr) {
+          // Roll back profile changes if auth sync fails so auth.users and profiles never drift
+          if (Object.keys(updates).length > 0) {
+            await adminClient
+              .from('profiles')
+              .update({
+                username: existingProfile.username,
+                email: existingProfile.email,
+                role: existingProfile.role,
+              })
+              .eq('id', userId);
+          }
+          return jsonResponse(400, { error: authUpErr.message });
+        }
       }
 
       return jsonResponse(200, { success: true });

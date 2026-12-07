@@ -140,5 +140,21 @@ describe('Role-based access control & approval workflow', () => {
     expect(screen.getByLabelText(/Email Google \(Whitelist\)/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Username & Password/i }));
     expect(screen.getByLabelText(/Password Awal/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Batal$/i }));
+    expect(screen.queryByRole('heading', { name: /Tambah Anggota Baru/i })).not.toBeInTheDocument();
+
+    // Edit existing member (name & Google email whitelist)
+    await user.click(screen.getByRole('button', { name: /Edit Kepala Penjualan \(Preview\)/i }));
+    expect(screen.getByRole('heading', { name: /Edit Data Anggota/i })).toBeInTheDocument();
+    const editNamaInput = screen.getByLabelText(/Nama Lengkap/i);
+    await user.clear(editNamaInput);
+    await user.type(editNamaInput, 'Admin Eternal');
+    await user.type(screen.getByLabelText(/Email Google \/ Whitelist/i), 'boss@gmail.com');
+    await user.click(screen.getByRole('button', { name: /Simpan Perubahan/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Data Admin Eternal berhasil diperbarui\./i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Google: boss@gmail\.com/i)).toBeInTheDocument();
   }, 15000);
 });

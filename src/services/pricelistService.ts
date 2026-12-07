@@ -825,6 +825,9 @@ export async function createTeamMember(params: {
 
 export async function updateTeamMember(params: {
   user_id: string;
+  nama?: string;
+  username?: string;
+  email?: string | null;
   role?: UserRole;
   branch_id?: string | null;
   is_active?: boolean;
@@ -833,8 +836,27 @@ export async function updateTeamMember(params: {
   if (!isSupabaseConfigured || !supabase) {
     const target = demoStore.profiles.find((p) => p.id === params.user_id);
     if (!target) throw new Error('User tidak ditemukan.');
+    if (params.nama !== undefined) {
+      const cleanNama = params.nama.trim();
+      if (!cleanNama) throw new Error('Nama lengkap tidak boleh kosong.');
+      target.nama = cleanNama;
+    }
+    if (params.username !== undefined) {
+      const cleanUsername = params.username.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+      if (!cleanUsername) throw new Error('Username tidak valid.');
+      target.username = cleanUsername;
+    }
+    if (params.email !== undefined) {
+      const cleanEmail = (params.email ?? '').trim().toLowerCase();
+      if (cleanEmail && !cleanEmail.includes('@')) throw new Error('Format email tidak valid.');
+      target.email = cleanEmail || `${target.username}@eternal.internal`;
+    }
     if (params.role !== undefined) target.role = params.role;
-    if (params.branch_id !== undefined) target.branch_id = params.branch_id;
+    if (params.branch_id !== undefined) {
+      target.branch_id = params.branch_id;
+      const foundBranch = demoStore.branches.find((b) => b.id === params.branch_id);
+      target.branch_name = foundBranch?.name ?? null;
+    }
     if (params.is_active !== undefined) target.is_active = params.is_active;
     return;
   }

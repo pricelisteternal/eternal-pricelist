@@ -5,6 +5,7 @@ import {
   EyeOff,
   KeyRound,
   Mail,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -82,7 +83,8 @@ export function AdminTeamManager({
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL');
 
-  const [createOpen, setCreateOpen] = useState(false);
+  const [memberModalMode, setMemberModalMode] = useState<'create' | 'edit' | null>(null);
+  const [editingProfile, setEditingProfile] = useState<Profile | null>(null);
   const [branchModalOpen, setBranchModalOpen] = useState(false);
 
   const [loginMode, setLoginMode] = useState<LoginMode>('google');
@@ -100,8 +102,10 @@ export function AdminTeamManager({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
 
-  const createDialogRef = useRef<HTMLDialogElement>(null);
+  const memberDialogRef = useRef<HTMLDialogElement>(null);
   const branchDialogRef = useRef<HTMLDialogElement>(null);
+  const memberModalOpen = memberModalMode !== null;
+  const isEditMode = memberModalMode === 'edit';
 
   const searchInputId = useId();
   const branchInputId = useId();
@@ -113,21 +117,25 @@ export function AdminTeamManager({
   const tableCaptionId = useId();
 
   useEffect(() => {
-    const el = createDialogRef.current;
+    const el = memberDialogRef.current;
     if (!el) return;
-    if (createOpen && !el.open) {
+    if (memberModalOpen && !el.open) {
       if (typeof el.showModal === 'function') el.showModal();
       else el.setAttribute('open', '');
-    } else if (!createOpen && el.open) {
+    } else if (!memberModalOpen && el.open) {
       if (typeof el.close === 'function') el.close();
       else el.removeAttribute('open');
     }
-  }, [createOpen]);
+  }, [memberModalOpen]);
 
   useEffect(() => {
-    const el = createDialogRef.current;
+    const el = memberDialogRef.current;
     if (!el) return;
-    const onClose = () => setCreateOpen(false);
+    const onClose = () => {
+      setMemberModalMode(null);
+      setEditingProfile(null);
+      setModalError(null);
+    };
     el.addEventListener('close', onClose);
     return () => el.removeEventListener('close', onClose);
   }, []);
@@ -147,7 +155,10 @@ export function AdminTeamManager({
   useEffect(() => {
     const el = branchDialogRef.current;
     if (!el) return;
-    const onClose = () => setBranchModalOpen(false);
+    const onClose = () => {
+      setBranchModalOpen(false);
+      setModalError(null);
+    };
     el.addEventListener('close', onClose);
     return () => el.removeEventListener('close', onClose);
   }, []);
@@ -175,11 +186,26 @@ export function AdminTeamManager({
   }, [profiles, query, roleFilter]);
 
   function openCreateModal() {
-    setModalError(null);
-    setCreateOpen(true);
+    resetForm();
+    setEditingProfile(null);
+    setMemberModalMode('create');
   }
 
-  function resetCreateForm() {
+  function openEditModal(target: Profile) {
+    setEditingProfile(target);
+    setNama(target.nama);
+    setUsername(target.username);
+    setUsernameTouched(true);
+    setEmail(isGoogleLinked(target.email) ? (target.email ?? '') : '');
+    setPassword('');
+    setShowPassword(false);
+    setRole(target.role);
+    setBranchId(target.branch_id ?? '');
+    setModalError(null);
+    setMemberModalMode('edit');
+  }
+
+  function resetForm() {
     setLoginMode('google');
     setNama('');
     setUsername('');
@@ -208,12 +234,52 @@ export function AdminTeamManager({
     }
   }
 
-  async function handleCreateUser(e: React.FormEvent) {
+  async function handleSubmitMember(e: React.FormEvent) {
     e.preventDefault();
     if (!nama.trim() || !username.trim()) {
       setModalError('Nama lengkap dan username login wajib diisi.');
       return;
     }
+
+    if (isEditMode && editingProfile) {
+      if (email.trim() && !email.includes('@')) {
+        setModalError('Format email tidak valid.');
+        return;
+      }
+      if (password && password.length < 6) {
+        setModalError('Password baru minimal 6 karakter.');
+        return;
+      }
+
+      setBusy(true);
+      setModalError(null);
+      try {
+        const hadGoogleEmail = isGoogleLinked(editingProfile.email);
+        const trimmedEmail = email.trim();
+        const emailPatch = trimmedEmail ? trimmedEmail : hadGoogleEmail ? '' : undefined;
+
+        await updateTeamMember({
+          user_id: editingProfile.id,
+          nama: nama.trim(),
+          username: username.trim(),
+          email: emailPatch,
+          role: editingProfile.id === currentUserId ? undefined : role,
+          branch_id: branchId || null,
+          password: password || undefined,
+        });
+        const savedName = nama.trim();
+        resetForm();
+        setMemberModalMode(null);
+        setEditingProfile(null);
+        await onUpdated(`Data ${savedName} berhasil diperbarui.`);
+      } catch (err) {
+        setModalError(err instanceof Error ? err.message : 'Gagal menyimpan perubahan.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     if (loginMode === 'google' && !email.trim()) {
       setModalError('Email Google wajib diisi agar akun bisa masuk via Google.');
       return;
@@ -240,8 +306,8 @@ export function AdminTeamManager({
       });
       const createdUsername = username.trim();
       const createdRole = role;
-      resetCreateForm();
-      setCreateOpen(false);
+      resetForm();
+      setMemberModalMode(null);
       await onUpdated(`Akun ${createdUsername} (${createdRole}) berhasil dibuat.`);
     } catch (err) {
       setModalError(err instanceof Error ? err.message : 'Gagal membuat akun baru.');
@@ -364,7 +430,7 @@ export function AdminTeamManager({
           })}
         </div>
 
-        <search className="w-full sm:w-72">
+        <div role="search" className="w-full sm:w-72">
           <label htmlFor={searchInputId} className="visually-hidden">
             Cari anggota tim
           </label>
@@ -385,7 +451,7 @@ export function AdminTeamManager({
               className="min-h-9 w-full rounded-full border border-[var(--border-subtle)] bg-white py-1.5 pr-3 pl-8 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)]"
             />
           </div>
-        </search>
+        </div>
       </div>
 
       {/* Tabel Daftar Anggota Tim */}
@@ -425,16 +491,23 @@ export function AdminTeamManager({
                 return (
                   <tr key={p.id}>
                     <th scope="row">
-                      <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(p)}
+                        title="Klik untuk ubah nama, username, email Google, atau password"
+                        className="group flex w-full items-center gap-3 rounded-xl text-left transition hover:opacity-90"
+                      >
                         <div
                           aria-hidden="true"
                           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${roleBadge.badgeClass}`}
                         >
                           {getInitials(p.nama)}
                         </div>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-[var(--ink-primary)]">
-                            <span className="truncate">{p.nama}</span>
+                            <span className="truncate group-hover:text-[var(--brand-700)] group-hover:underline">
+                              {p.nama}
+                            </span>
                             {isSelf && (
                               <span className="rounded-full bg-[var(--brand-50)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand-700)]">
                                 Anda
@@ -457,7 +530,7 @@ export function AdminTeamManager({
                             )}
                           </div>
                         </div>
-                      </div>
+                      </button>
                     </th>
                     <td data-label="Role Akses">
                       <select
@@ -512,14 +585,26 @@ export function AdminTeamManager({
                       </span>
                     </td>
                     <td data-label="Aksi">
-                      <button
-                        type="button"
-                        disabled={busy || isSelf}
-                        onClick={() => void handleInlineUpdate(p.id, { is_active: !p.is_active })}
-                        className="min-h-9 rounded-xl border border-[var(--border-strong)] bg-white px-3 py-1 text-xs font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--bg-subtle)] disabled:opacity-40"
-                      >
-                        {p.is_active ? 'Nonaktifkan' : 'Aktifkan'}
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => openEditModal(p)}
+                          aria-label={`Edit ${p.nama}`}
+                          className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-[var(--border-strong)] bg-white px-2.5 py-1 text-xs font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--bg-subtle)] disabled:opacity-40"
+                        >
+                          <Pencil className="h-3 w-3 text-[var(--ink-muted)]" aria-hidden="true" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || isSelf}
+                          onClick={() => void handleInlineUpdate(p.id, { is_active: !p.is_active })}
+                          className="min-h-9 rounded-xl border border-[var(--border-strong)] bg-white px-3 py-1 text-xs font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--bg-subtle)] disabled:opacity-40"
+                        >
+                          {p.is_active ? 'Nonaktifkan' : 'Aktifkan'}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -529,26 +614,38 @@ export function AdminTeamManager({
         </table>
       </div>
 
-      {/* Modal Tambah Anggota Baru (Ringkas, Segmented, Tanpa Penuhi Layar) */}
+      {/* Modal Tambah / Edit Anggota (Ringkas, Segmented, Bebas Glitch) */}
       <dialog
-        ref={createDialogRef}
-        aria-labelledby="create-member-title"
+        ref={memberDialogRef}
+        aria-labelledby="member-modal-title"
+        onCancel={(e) => {
+          if (busy) e.preventDefault();
+        }}
         onClick={(e) => {
-          if (e.target === createDialogRef.current && !busy) setCreateOpen(false);
+          if (e.target === memberDialogRef.current && !busy) {
+            setMemberModalMode(null);
+            setEditingProfile(null);
+          }
         }}
       >
-        <form onSubmit={handleCreateUser} className="p-6 space-y-5">
+        <form onSubmit={handleSubmitMember} className="p-6 space-y-5">
           <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
             <div className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--brand-50)] text-[var(--brand-700)]">
-                <UserPlus className="h-4 w-4" aria-hidden="true" />
+                {isEditMode ? (
+                  <Pencil className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <UserPlus className="h-4 w-4" aria-hidden="true" />
+                )}
               </div>
               <div>
-                <h3 id="create-member-title" className="text-base font-bold text-[var(--ink-primary)]">
-                  Tambah Anggota Baru
+                <h3 id="member-modal-title" className="text-base font-bold text-[var(--ink-primary)]">
+                  {isEditMode ? 'Edit Data Anggota' : 'Tambah Anggota Baru'}
                 </h3>
                 <p className="text-xs text-[var(--ink-muted)]">
-                  Pilih metode masuk dan role akses tim internal.
+                  {isEditMode
+                    ? 'Ubah nama, username, email Google whitelist, atau reset password.'
+                    : 'Pilih metode masuk dan role akses tim internal.'}
                 </p>
               </div>
             </div>
@@ -556,7 +653,10 @@ export function AdminTeamManager({
               type="button"
               aria-label="Tutup form anggota"
               disabled={busy}
-              onClick={() => setCreateOpen(false)}
+              onClick={() => {
+                setMemberModalMode(null);
+                setEditingProfile(null);
+              }}
               className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -572,46 +672,48 @@ export function AdminTeamManager({
             </div>
           )}
 
-          {/* Switch Metode Login */}
-          <div>
-            <p className="mb-1.5 text-xs font-semibold text-[var(--ink-primary)]">
-              Metode Masuk
-            </p>
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--bg-subtle)] p-1">
-              <button
-                type="button"
-                aria-pressed={loginMode === 'google'}
-                onClick={() => {
-                  setLoginMode('google');
-                  setModalError(null);
-                }}
-                className={`flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  loginMode === 'google'
-                    ? 'bg-white text-[var(--ink-primary)] shadow-xs'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                Login Google
-              </button>
-              <button
-                type="button"
-                aria-pressed={loginMode === 'password'}
-                onClick={() => {
-                  setLoginMode('password');
-                  setModalError(null);
-                }}
-                className={`flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  loginMode === 'password'
-                    ? 'bg-white text-[var(--ink-primary)] shadow-xs'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                Username &amp; Password
-              </button>
+          {/* Switch Metode Login hanya saat Tambah Baru */}
+          {!isEditMode && (
+            <div>
+              <p className="mb-1.5 text-xs font-semibold text-[var(--ink-primary)]">
+                Metode Masuk
+              </p>
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--bg-subtle)] p-1">
+                <button
+                  type="button"
+                  aria-pressed={loginMode === 'google'}
+                  onClick={() => {
+                    setLoginMode('google');
+                    setModalError(null);
+                  }}
+                  className={`flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    loginMode === 'google'
+                      ? 'bg-white text-[var(--ink-primary)] shadow-xs'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                  Login Google
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={loginMode === 'password'}
+                  onClick={() => {
+                    setLoginMode('password');
+                    setModalError(null);
+                  }}
+                  className={`flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    loginMode === 'password'
+                      ? 'bg-white text-[var(--ink-primary)] shadow-xs'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                  Username &amp; Password
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Identitas */}
           <div className="grid gap-3 sm:grid-cols-2">
@@ -623,12 +725,11 @@ export function AdminTeamManager({
                 id={namaId}
                 type="text"
                 required
-                autoFocus
                 value={nama}
                 onChange={(e) => {
                   const val = e.target.value;
                   setNama(val);
-                  if (!usernameTouched) {
+                  if (!isEditMode && !usernameTouched) {
                     setUsername(suggestUsername(val));
                   }
                 }}
@@ -659,8 +760,54 @@ export function AdminTeamManager({
             </div>
           </div>
 
-          {/* Kredensial Sesuai Mode */}
-          {loginMode === 'google' ? (
+          {/* Kredensial */}
+          {isEditMode ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor={emailId} className="mb-1 block text-xs font-semibold">
+                  Email Google / Whitelist
+                </label>
+                <input
+                  id={emailId}
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="nama@gmail.com (untuk Login Google)"
+                  className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-3 py-2 text-sm focus:bg-white"
+                />
+              </div>
+
+              <div>
+                <label htmlFor={passwordId} className="mb-1 block text-xs font-semibold">
+                  Password Baru (Opsional)
+                </label>
+                <div className="relative">
+                  <input
+                    id={passwordId}
+                    type={showPassword ? 'text' : 'password'}
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Kosongkan jika tidak ganti"
+                    className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] py-2 pr-10 pl-3 text-sm focus:bg-white"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? 'Sembunyikan password' : 'Lihat password'}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute top-1/2 right-2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : loginMode === 'google' ? (
             <div>
               <label htmlFor={emailId} className="mb-1 block text-xs font-semibold">
                 Email Google (Whitelist) <span aria-hidden="true">*</span>
@@ -736,15 +883,17 @@ export function AdminTeamManager({
             <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Pilih role akses">
               {ROLES.map((r) => {
                 const selected = role === r;
+                const lockedSelf = isEditMode && editingProfile?.id === currentUserId;
                 const meta = ROLE_META[r];
                 return (
                   <button
                     key={r}
                     type="button"
                     role="radio"
+                    disabled={lockedSelf}
                     aria-checked={selected}
                     onClick={() => setRole(r)}
-                    className={`rounded-xl border p-2.5 text-left transition ${
+                    className={`rounded-xl border p-2.5 text-left transition disabled:opacity-60 ${
                       selected
                         ? 'border-[var(--brand-600)] bg-[var(--brand-50)]/70 ring-1 ring-[var(--brand-600)]'
                         : 'border-[var(--border-subtle)] bg-white hover:border-[var(--border-strong)]'
@@ -758,6 +907,11 @@ export function AdminTeamManager({
                 );
               })}
             </div>
+            {isEditMode && editingProfile?.id === currentUserId && (
+              <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                Role akun Anda sendiri terkunci sebagai Administrator.
+              </p>
+            )}
           </div>
 
           {/* Cabang Opsional */}
@@ -784,7 +938,10 @@ export function AdminTeamManager({
             <button
               type="button"
               disabled={busy}
-              onClick={() => setCreateOpen(false)}
+              onClick={() => {
+                setMemberModalMode(null);
+                setEditingProfile(null);
+              }}
               className="min-h-10 rounded-xl border border-[var(--border-strong)] bg-white px-4 py-2 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
             >
               Batal
@@ -794,7 +951,11 @@ export function AdminTeamManager({
               disabled={busy}
               className="min-h-10 rounded-xl bg-[var(--brand-700)] px-5 py-2 text-xs font-bold text-white transition hover:bg-[var(--brand-600)] disabled:opacity-50"
             >
-              {busy ? 'Menyimpan...' : 'Buat Akun Anggota'}
+              {busy
+                ? 'Menyimpan...'
+                : isEditMode
+                  ? 'Simpan Perubahan'
+                  : 'Buat Akun Anggota'}
             </button>
           </div>
         </form>
@@ -804,6 +965,9 @@ export function AdminTeamManager({
       <dialog
         ref={branchDialogRef}
         aria-labelledby="branch-modal-title"
+        onCancel={(e) => {
+          if (busy) e.preventDefault();
+        }}
         onClick={(e) => {
           if (e.target === branchDialogRef.current && !busy) setBranchModalOpen(false);
         }}

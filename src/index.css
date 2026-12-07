@@ -76,17 +76,29 @@ body {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.025), 0 1px 2px rgba(0, 0, 0, 0.03);
 }
 
-/* Native <dialog> modal scrolling, backdrop lock, and lightweight slide/pop transitions */
-dialog:not(.drawer-dialog) {
-  opacity: 0;
-  transform: scale(0.97) translateY(6px);
-  transition:
-    opacity 180ms ease-out,
-    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    overlay 180ms allow-discrete,
-    display 180ms allow-discrete;
+@keyframes dialogPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
 }
 
+@keyframes drawerSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(-100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Native <dialog> modal scrolling & backdrop lock (instant glitch-free close, smooth open) */
 dialog:not(.drawer-dialog):modal {
   overscroll-behavior: contain;
   margin: auto;
@@ -96,40 +108,20 @@ dialog:not(.drawer-dialog):modal {
   background: var(--bg-surface);
   color: var(--ink-primary);
   max-width: min(92dvw, 560px);
+  max-height: min(92dvh, 720px);
+  overflow-y: auto;
   width: 100%;
   box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.22);
-  opacity: 1;
-  transform: scale(1) translateY(0);
-}
-
-@starting-style {
-  dialog:not(.drawer-dialog):modal {
-    opacity: 0;
-    transform: scale(0.97) translateY(8px);
-  }
+  animation: dialogPopIn 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 dialog::backdrop {
   background: rgba(0, 0, 0, 0.35);
   overflow: hidden;
   overscroll-behavior: contain;
-  transition:
-    opacity 200ms ease-out,
-    overlay 200ms allow-discrete,
-    display 200ms allow-discrete;
 }
 
 /* Native <dialog> slide-out navigation drawer for compact screens */
-dialog.drawer-dialog {
-  opacity: 0;
-  transform: translateX(-100%);
-  transition:
-    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 200ms ease-out,
-    overlay 240ms allow-discrete,
-    display 240ms allow-discrete;
-}
-
 dialog.drawer-dialog:modal {
   overscroll-behavior: contain;
   margin: 0;
@@ -146,21 +138,13 @@ dialog.drawer-dialog:modal {
   background: var(--bg-sidebar);
   color: var(--ink-primary);
   box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.22);
-  opacity: 1;
-  transform: translateX(0);
-}
-
-@starting-style {
-  dialog.drawer-dialog:modal {
-    opacity: 0;
-    transform: translateX(-100%);
-  }
+  animation: drawerSlideIn 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  dialog,
-  dialog::backdrop {
-    transition: none !important;
+  dialog:not(.drawer-dialog):modal,
+  dialog.drawer-dialog:modal {
+    animation: none !important;
   }
 }
 
