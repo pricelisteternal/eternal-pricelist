@@ -3,6 +3,7 @@ import {
   CheckSquare,
   LogOut,
   Menu,
+  Package,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
@@ -13,6 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AccurateCategoryMapping,
+  AppRole,
   Branch,
   HppChangeRequest,
   PricelistPayload,
@@ -21,6 +24,9 @@ import type {
 } from './types/pricing';
 import {
   checkCurrentSession,
+  fallbackPermissionsForRole,
+  fetchAccurateMappings,
+  fetchAppRoles,
   fetchBranches,
   fetchHppChangeRequests,
   fetchPricelist,
@@ -31,6 +37,9 @@ import { isSupabaseConfigured } from './lib/supabase';
 import { LoginView } from './components/LoginView';
 import { PricelistCatalog } from './components/PricelistCatalog';
 
+const AdminProductsManager = lazy(() =>
+  import('./components/AdminProductsManager').then((m) => ({ default: m.AdminProductsManager }))
+);
 const AdminApprovalQueue = lazy(() =>
   import('./components/AdminApprovalQueue').then((m) => ({ default: m.AdminApprovalQueue }))
 );
@@ -44,7 +53,7 @@ const AdminTeamManager = lazy(() =>
   import('./components/AdminTeamManager').then((m) => ({ default: m.AdminTeamManager }))
 );
 
-type AdminTab = 'catalog' | 'approval' | 'hpp' | 'margin' | 'team';
+type AdminTab = 'catalog' | 'products' | 'approval' | 'hpp' | 'margin' | 'team';
 
 export function App() {
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -64,6 +73,8 @@ export function App() {
   const [requests, setRequests] = useState<HppChangeRequest[]>([]);
   const [teamProfiles, setTeamProfiles] = useState<Profile[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
+  const [appRoles, setAppRoles] = useState<AppRole[]>([]);
+  const [accurateMappings, setAccurateMappings] = useState<AccurateCategoryMapping[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [preselectedProduct, setPreselectedProduct] = useState<PricelistProduct | null>(null);
@@ -96,17 +107,24 @@ export function App() {
     setLoadingData(true);
     setDataError(null);
     try {
-      if (userProfile.role === 'ADMINISTRATOR') {
-        const [pricelist, reqs, team, brs] = await Promise.all([
+      const perms = userProfile.permissions ?? fallbackPermissionsForRole(userProfile.role);
+      const canManageAdmin = Boolean(perms.can_edit_hpp && perms.can_manage_team);
+
+      if (canManageAdmin) {
+        const [pricelist, reqs, team, brs, rolesList, mappingsList] = await Promise.all([
           fetchPricelist(),
           fetchHppChangeRequests(),
           fetchTeamProfiles(),
           fetchBranches(),
+          fetchAppRoles(),
+          fetchAccurateMappings(),
         ]);
         setPayload(pricelist);
         setRequests(reqs);
         setTeamProfiles(team);
         setBranches(brs);
+        setAppRoles(rolesList);
+        setAccurateMappings(mappingsList);
       } else {
         const pricelist = await fetchPricelist();
         setPayload(pricelist);
@@ -193,7 +211,8 @@ export function App() {
     );
   }
 
-  const isAdmin = profile.role === 'ADMINISTRATOR';
+  const userPerms = profile.permissions ?? fallbackPermissionsForRole(profile.role);
+  const isAdmin = Boolean(userPerms.can_edit_hpp && userPerms.can_manage_team);
   const pendingApprovalCount = requests.filter((r) => r.status === 'PENDING').length;
   const totalProducts = payload?.products.length ?? 0;
   const missingHppCount =
@@ -207,8 +226,9 @@ export function App() {
     badge?: number;
   }> = [
     { id: 'catalog', label: 'Master Pricelist', icon: Tags },
+    { id: 'products', label: 'Master Produk', icon: Package },
     { id: 'approval', label: 'Approval Harga', icon: CheckSquare, badge: pendingApprovalCount },
-    { id: 'hpp', label: 'Kelola HPP & Import', icon: Upload },
+    { id: 'hpp', label: 'Import / Sync Accurate', icon: Upload },
     { id: 'margin', label: 'Setting Margin & %', icon: Sliders },
     { id: 'team', label: 'Kelola Tim & Cabang', icon: Users },
   ];
@@ -560,7 +580,7 @@ export function App() {
                     isAdmin
                       ? (prod) => {
                           setPreselectedProduct(prod);
-                          setActiveTab('hpp');
+                          setActiveTab('products');
                         }
                       : undefined
                   }
@@ -575,6 +595,19 @@ export function App() {
                     </div>
                   }
                 >
+                  {activeTab === 'products' && (
+                    <AdminProductsManager
+                      payload={payload}
+                      mappings={accurateMappings}
+                      preselectedProduct={preselectedProduct}
+                      onClearPreselected={() => setPreselectedProduct(null)}
+                      onSaved={async (msg) => {
+                        showToast(msg);
+                        await loadWorkspaceData(profile);
+                      }}
+                    />
+                  )}
+
                   {activeTab === 'approval' && (
                     <AdminApprovalQueue
                       requests={requests}
@@ -613,6 +646,7 @@ export function App() {
                     <AdminTeamManager
                       profiles={teamProfiles}
                       branches={branches}
+                      roles={appRoles}
                       currentUserId={profile.id}
                       loading={loadingData}
                       onRefresh={() => loadWorkspaceData(profile)}

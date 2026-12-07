@@ -13,16 +13,18 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import type { Branch, Profile, UserRole } from '../types/pricing';
+import type { AppRole, Branch, Profile, UserRole } from '../types/pricing';
 import {
   createBranch,
   createTeamMember,
+  saveAppRole,
   updateTeamMember,
 } from '../services/pricelistService';
 
 interface AdminTeamManagerProps {
   profiles: Profile[];
   branches: Branch[];
+  roles: AppRole[];
   currentUserId: string;
   loading: boolean;
   onRefresh: () => Promise<void>;
@@ -32,25 +34,22 @@ interface AdminTeamManagerProps {
 type RoleFilter = 'ALL' | UserRole;
 type LoginMode = 'google' | 'password';
 
-const ROLES: UserRole[] = ['SALES', 'CRM', 'ADMINISTRATOR'];
+function getRoleBadgeClass(code: string): string {
+  if (code === 'ADMINISTRATOR') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  if (code === 'KEPALA_PENJUALAN') return 'bg-violet-50 text-violet-700 border-violet-200';
+  if (code === 'CRM') return 'bg-sky-50 text-sky-700 border-sky-200';
+  if (code === 'SALES') return 'bg-amber-50 text-amber-800 border-amber-200';
+  return 'bg-slate-50 text-slate-700 border-slate-200';
+}
 
-const ROLE_META: Record<UserRole, { label: string; hint: string; badgeClass: string }> = {
-  ADMINISTRATOR: {
-    label: 'Administrator',
-    hint: 'Full HPP, Approval & Tim',
-    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  },
-  CRM: {
-    label: 'CRM',
-    hint: 'Hanya lihat harga CRM',
-    badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
-  },
-  SALES: {
-    label: 'Sales',
-    hint: 'Hanya lihat harga Sales',
-    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
-  },
-};
+function summarizePermissions(r: AppRole): string {
+  if (r.can_edit_hpp && r.can_manage_team) return 'Full HPP, Approval & Tim';
+  const parts: string[] = [];
+  if (r.can_view_hpp) parts.push('HPP');
+  if (r.can_view_crm_price) parts.push('CRM');
+  if (r.can_view_sales_price) parts.push('Sales');
+  return parts.length > 0 ? `Lihat: ${parts.join(' + ')}` : 'Tanpa akses harga';
+}
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -75,6 +74,7 @@ function isGoogleLinked(email: string | null): boolean {
 export function AdminTeamManager({
   profiles,
   branches,
+  roles,
   currentUserId,
   loading,
   onRefresh,
@@ -86,6 +86,7 @@ export function AdminTeamManager({
   const [memberModalMode, setMemberModalMode] = useState<'create' | 'edit' | null>(null);
   const [editingProfile, setEditingProfile] = useState<Profile | null>(null);
   const [branchModalOpen, setBranchModalOpen] = useState(false);
+  const [roleModalOpen, setRoleModalOpen] = useState(false);
 
   const [loginMode, setLoginMode] = useState<LoginMode>('google');
   const [nama, setNama] = useState('');
@@ -99,12 +100,18 @@ export function AdminTeamManager({
   const [editIsActive, setEditIsActive] = useState<boolean>(true);
   const [newBranchName, setNewBranchName] = useState('');
 
+  const [newRoleLabel, setNewRoleLabel] = useState('');
+  const [newRoleViewHpp, setNewRoleViewHpp] = useState(false);
+  const [newRoleViewCrm, setNewRoleViewCrm] = useState(false);
+  const [newRoleViewSales, setNewRoleViewSales] = useState(true);
+
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
 
   const memberDialogRef = useRef<HTMLDialogElement>(null);
   const branchDialogRef = useRef<HTMLDialogElement>(null);
+  const roleDialogRef = useRef<HTMLDialogElement>(null);
   const memberModalOpen = memberModalMode !== null;
   const isEditMode = memberModalMode === 'edit';
 
@@ -164,15 +171,40 @@ export function AdminTeamManager({
     return () => el.removeEventListener('close', onClose);
   }, []);
 
+  useEffect(() => {
+    const el = roleDialogRef.current;
+    if (!el) return;
+    if (roleModalOpen && !el.open) {
+      if (typeof el.showModal === 'function') el.showModal();
+      else el.setAttribute('open', '');
+    } else if (!roleModalOpen && el.open) {
+      if (typeof el.close === 'function') el.close();
+      else el.removeAttribute('open');
+    }
+  }, [roleModalOpen]);
+
+  useEffect(() => {
+    const el = roleDialogRef.current;
+    if (!el) return;
+    const onClose = () => {
+      setRoleModalOpen(false);
+      setModalError(null);
+    };
+    el.addEventListener('close', onClose);
+    return () => el.removeEventListener('close', onClose);
+  }, []);
+
   const counts = useMemo(() => {
     const active = profiles.filter((p) => p.is_active).length;
+    const byRole: Record<string, number> = {};
+    for (const p of profiles) {
+      byRole[p.role] = (byRole[p.role] ?? 0) + 1;
+    }
     return {
       total: profiles.length,
       active,
       inactive: profiles.length - active,
-      ADMINISTRATOR: profiles.filter((p) => p.role === 'ADMINISTRATOR').length,
-      CRM: profiles.filter((p) => p.role === 'CRM').length,
-      SALES: profiles.filter((p) => p.role === 'SALES').length,
+      byRole,
     };
   }, [profiles]);
 
@@ -219,6 +251,29 @@ export function AdminTeamManager({
     setBranchId('');
     setEditIsActive(true);
     setModalError(null);
+  }
+
+  async function handleAddRole(e: React.FormEvent) {
+    e.preventDefault();
+    const label = newRoleLabel.trim();
+    if (!label) return;
+    setBusy(true);
+    setModalError(null);
+    try {
+      await saveAppRole({
+        code: label,
+        label,
+        can_view_hpp: newRoleViewHpp,
+        can_view_crm_price: newRoleViewCrm,
+        can_view_sales_price: newRoleViewSales,
+      });
+      setNewRoleLabel('');
+      await onUpdated(`Role "${label}" berhasil ditambahkan.`);
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : 'Gagal membuat role baru.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleAddBranch(e: React.FormEvent) {
@@ -363,6 +418,18 @@ export function AdminTeamManager({
             type="button"
             onClick={() => {
               setModalError(null);
+              setRoleModalOpen(true);
+            }}
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--bg-subtle)]"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
+            Role ({roles.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setModalError(null);
               setBranchModalOpen(true);
             }}
             className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--bg-subtle)]"
@@ -407,14 +474,13 @@ export function AdminTeamManager({
       {/* Search + Filter Role Pills */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter role tim">
-          {(
-            [
-              { id: 'ALL', label: `Semua (${counts.total})` },
-              { id: 'ADMINISTRATOR', label: `Admin (${counts.ADMINISTRATOR})` },
-              { id: 'CRM', label: `CRM (${counts.CRM})` },
-              { id: 'SALES', label: `Sales (${counts.SALES})` },
-            ] as const
-          ).map((pill) => {
+          {[
+            { id: 'ALL', label: `Semua (${counts.total})` },
+            ...roles.map((r) => ({
+              id: r.code,
+              label: `${r.label} (${counts.byRole[r.code] ?? 0})`,
+            })),
+          ].map((pill) => {
             const active = roleFilter === pill.id;
             return (
               <button
@@ -488,7 +554,7 @@ export function AdminTeamManager({
               filteredProfiles.map((p) => {
                 const isSelf = p.id === currentUserId;
                 const googleLinked = isGoogleLinked(p.email);
-                const roleBadge = ROLE_META[p.role];
+                const badgeClass = getRoleBadgeClass(p.role);
                 return (
                   <tr key={p.id}>
                     <th scope="row">
@@ -500,7 +566,7 @@ export function AdminTeamManager({
                       >
                         <div
                           aria-hidden="true"
-                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${roleBadge.badgeClass}`}
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${badgeClass}`}
                         >
                           {getInitials(p.nama)}
                         </div>
@@ -543,9 +609,9 @@ export function AdminTeamManager({
                         }
                         className="min-h-9 rounded-xl border border-[var(--border-strong)] bg-white px-2.5 py-1 text-xs font-bold text-[var(--ink-primary)] disabled:opacity-60"
                       >
-                        {ROLES.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
+                        {roles.map((r) => (
+                          <option key={r.code} value={r.code}>
+                            {r.label}
                           </option>
                         ))}
                       </select>
@@ -859,28 +925,27 @@ export function AdminTeamManager({
               <ShieldCheck className="h-3.5 w-3.5 text-[var(--brand-700)]" aria-hidden="true" />
               Role Akses <span aria-hidden="true">*</span>
             </p>
-            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Pilih role akses">
-              {ROLES.map((r) => {
-                const selected = role === r;
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Pilih role akses">
+              {roles.map((r) => {
+                const selected = role === r.code;
                 const lockedSelf = isEditMode && editingProfile?.id === currentUserId;
-                const meta = ROLE_META[r];
                 return (
                   <button
-                    key={r}
+                    key={r.code}
                     type="button"
                     role="radio"
                     disabled={lockedSelf}
                     aria-checked={selected}
-                    onClick={() => setRole(r)}
+                    onClick={() => setRole(r.code)}
                     className={`rounded-xl border p-2.5 text-left transition disabled:opacity-60 ${
                       selected
                         ? 'border-[var(--brand-600)] bg-[var(--brand-50)]/70 ring-1 ring-[var(--brand-600)]'
                         : 'border-[var(--border-subtle)] bg-white hover:border-[var(--border-strong)]'
                     }`}
                   >
-                    <p className="text-xs font-bold text-[var(--ink-primary)]">{meta.label}</p>
+                    <p className="text-xs font-bold text-[var(--ink-primary)]">{r.label}</p>
                     <p className="mt-0.5 text-[10px] leading-tight text-[var(--ink-muted)]">
-                      {meta.hint}
+                      {summarizePermissions(r)}
                     </p>
                   </button>
                 );
@@ -1058,6 +1123,120 @@ export function AdminTeamManager({
               ))
             )}
           </ul>
+        </div>
+      </dialog>
+
+      {/* Modal Kelola Role Dinamis */}
+      <dialog
+        ref={roleDialogRef}
+        aria-labelledby="role-modal-title"
+        onCancel={(e) => {
+          if (busy) e.preventDefault();
+        }}
+        onClick={(e) => {
+          if (e.target === roleDialogRef.current && !busy) setRoleModalOpen(false);
+        }}
+      >
+        <div className="space-y-4 p-6">
+          <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--brand-50)] text-[var(--brand-700)]">
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div>
+                <h3 id="role-modal-title" className="text-base font-bold text-[var(--ink-primary)]">
+                  Role Akses &amp; Izin
+                </h3>
+                <p className="text-xs text-[var(--ink-muted)]">
+                  Buat role baru &amp; tentukan kolom apa saja yang boleh dilihat.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              aria-label="Tutup kelola role"
+              disabled={busy}
+              onClick={() => setRoleModalOpen(false)}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)]"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          {modalError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-[var(--danger-50)] p-3 text-xs font-semibold text-[var(--danger-600)]"
+            >
+              {modalError}
+            </div>
+          )}
+
+          <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+            {roles.map((r) => (
+              <div
+                key={r.code}
+                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] p-2.5"
+              >
+                <div>
+                  <p className="text-xs font-bold text-[var(--ink-primary)]">
+                    {r.label} <span className="font-mono-code text-[10px] text-[var(--ink-muted)]">({r.code})</span>
+                  </p>
+                  <p className="text-[11px] text-[var(--ink-muted)]">{summarizePermissions(r)}</p>
+                </div>
+                <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink-muted)]">
+                  {r.can_edit_hpp ? 'Full Edit' : 'Read-Only'}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <form onSubmit={handleAddRole} className="space-y-3 border-t border-[var(--border-subtle)] pt-3">
+            <p className="text-xs font-bold text-[var(--ink-primary)]">Buat Role Baru (Read-Only Harga)</p>
+            <input
+              type="text"
+              value={newRoleLabel}
+              onChange={(e) => setNewRoleLabel(e.target.value)}
+              placeholder="Contoh: Supervisor Sales / Purchasing"
+              className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-3 py-2 text-sm focus:bg-white"
+            />
+            <div className="flex flex-wrap gap-3 text-xs">
+              <label className="flex cursor-pointer items-center gap-1.5 font-medium">
+                <input
+                  type="checkbox"
+                  checked={newRoleViewHpp}
+                  onChange={(e) => setNewRoleViewHpp(e.target.checked)}
+                  className="h-4 w-4 accent-[var(--brand-700)]"
+                />
+                Lihat HPP Murni
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5 font-medium">
+                <input
+                  type="checkbox"
+                  checked={newRoleViewCrm}
+                  onChange={(e) => setNewRoleViewCrm(e.target.checked)}
+                  className="h-4 w-4 accent-[var(--brand-700)]"
+                />
+                Lihat Harga CRM
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5 font-medium">
+                <input
+                  type="checkbox"
+                  checked={newRoleViewSales}
+                  onChange={(e) => setNewRoleViewSales(e.target.checked)}
+                  className="h-4 w-4 accent-[var(--brand-700)]"
+                />
+                Lihat Harga Sales
+              </label>
+            </div>
+            <button
+              type="submit"
+              disabled={busy || !newRoleLabel.trim()}
+              className="w-full min-h-10 rounded-xl bg-[var(--brand-700)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--brand-600)] disabled:opacity-50"
+            >
+              + Tambah Role Baru
+            </button>
+          </form>
         </div>
       </dialog>
     </section>

@@ -34,6 +34,7 @@ export function formatNumber(value: number | null | undefined): string {
  */
 export function calculateTierPrices(params: {
   hppBeli: number;
+  penyesuaianPasarRp?: number;
   ongkirEfektif: number;
   marginRp: number | null;
   markups: ChannelMarkups;
@@ -43,8 +44,9 @@ export function calculateTierPrices(params: {
   hargaCrm: number | null;
   hargaSales: number | null;
 } {
-  const hppEfektif = params.hppBeli + params.ongkirEfektif;
-  if (params.hppBeli <= 0 || params.marginRp === null) {
+  const baseCost = params.hppBeli + (params.penyesuaianPasarRp ?? 0);
+  const hppEfektif = Math.max(0, baseCost + params.ongkirEfektif);
+  if (baseCost <= 0 || params.marginRp === null) {
     return {
       hppEfektif,
       hargaDasar: null,

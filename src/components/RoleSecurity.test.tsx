@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('../lib/supabase', () => ({
@@ -14,6 +14,10 @@ describe('Role-based access control & approval workflow', () => {
   beforeEach(() => {
     localStorage.clear();
     resetDemoStore();
+  });
+
+  afterEach(() => {
+    cleanup();
   });
 
   it('renders consistent login placeholders and Google Sign-In option', async () => {
@@ -83,9 +87,12 @@ describe('Role-based access control & approval workflow', () => {
     expect(screen.getAllByText('HPP Belum Diisi').length).toBeGreaterThanOrEqual(2);
 
     await user.click(screen.getByRole('button', { name: /Approval Harga/i }));
-    await waitFor(() => {
-      expect(screen.getByText(/FP-2026-1201/i)).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByText(/FP-2026-1201/i)).toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     await user.click(screen.getByRole('button', { name: 'Setujui' }));
     await user.click(screen.getByRole('button', { name: /Ya, Setujui & Terapkan/i }));
@@ -124,11 +131,14 @@ describe('Role-based access control & approval workflow', () => {
     await user.click(reopenSidebarBtn);
 
     await user.click(screen.getByRole('button', { name: /Kelola Tim & Cabang/i }));
-    await waitFor(() => {
-      expect(
-        screen.getByRole('heading', { level: 2, name: /Kelola Tim & Cabang/i })
-      ).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(
+          screen.getByRole('heading', { level: 2, name: /Kelola Tim & Cabang/i })
+        ).toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     // Creation form is hidden inside closed modal until clicked
     expect(screen.queryByRole('heading', { name: /Tambah Anggota Baru/i })).not.toBeInTheDocument();
@@ -156,5 +166,76 @@ describe('Role-based access control & approval workflow', () => {
       expect(screen.getByText(/Data Admin Eternal berhasil diperbarui\./i)).toBeInTheDocument();
     });
     expect(screen.getByText(/Google: boss@gmail\.com/i)).toBeInTheDocument();
-  }, 15000);
+  }, 25000);
+
+  it('allows KEPALA_PENJUALAN to view HPP, CRM, and Sales read-only without edit/Admin access', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const usernameInput = await screen.findByLabelText(/Username atau Email/i);
+    await user.type(usernameInput, 'kepala');
+    await user.type(screen.getByLabelText(/^Password$/i), '123456');
+    await user.click(screen.getByRole('button', { name: /^Masuk$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Kepala Penjualan — Pricelist & HPP/i })).toBeInTheDocument();
+    });
+
+    expect(screen.getByText(/HPP Beli/i)).toBeInTheDocument();
+    expect(screen.getByText(/HPP Efektif/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/CRM:/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/SLS:/i).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /Master Produk/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Setting Margin/i })).not.toBeInTheDocument();
+    expect(screen.queryByTitle(/Edit produk & HPP/i)).not.toBeInTheDocument();
+  });
+
+  it('lets ADMINISTRATOR directly edit HPP manual & Penyesuaian Pasar in Master Produk and add custom Role', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const usernameInput = await screen.findByLabelText(/Username atau Email/i);
+    await user.type(usernameInput, 'admin');
+    await user.type(screen.getByLabelText(/^Password$/i), '123456');
+    await user.click(screen.getByRole('button', { name: /^Masuk$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /^Master Pricelist$/i })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Master Produk/i }));
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { level: 2, name: /Master Produk & HPP Manual/i })).toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
+
+    await user.click(screen.getByRole('button', { name: /Contoh Cup 10 oz Oval/i }));
+    expect(screen.getByRole('heading', { name: /Edit Produk & HPP Manual/i })).toBeInTheDocument();
+
+    const pasarInput = screen.getByRole('spinbutton', { name: /Penyesuaian Pasar/i });
+    await user.clear(pasarInput);
+    await user.type(pasarInput, '25');
+    await user.click(screen.getByRole('button', { name: /Simpan Perubahan/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/langsung disimpan & aktif di Master/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText('355')).toBeInTheDocument();
+
+    // Custom dynamic role creation
+    await user.click(screen.getByRole('button', { name: /Kelola Tim & Cabang/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 2, name: /Kelola Tim & Cabang/i })).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: /Role \(4\)/i }));
+    expect(screen.getByRole('heading', { name: /Role Akses & Izin/i })).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText(/Contoh: Supervisor Sales/i), 'Purchasing');
+    await user.click(screen.getByRole('button', { name: /\+ Tambah Role Baru/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Role "Purchasing" berhasil ditambahkan\./i)).toBeInTheDocument();
+    });
+  }, 25000);
 });

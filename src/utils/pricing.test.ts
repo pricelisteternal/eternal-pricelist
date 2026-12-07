@@ -32,6 +32,21 @@ describe('pricing utilities', () => {
     expect(res.hargaSales).toBe(551); // ROUND(540 * 1.02) = 551
   });
 
+  it('applies penyesuaianPasarRp on top of HPP Beli + Ongkir without modifying HPP Beli', () => {
+    const res = calculateTierPrices({
+      hppBeli: 290,
+      penyesuaianPasarRp: 25,
+      ongkirEfektif: 40,
+      marginRp: 210,
+      markups: { CRM: 1, SALES: 2 },
+    });
+
+    expect(res.hppEfektif).toBe(355);
+    expect(res.hargaDasar).toBe(565);
+    expect(res.hargaCrm).toBe(571);
+    expect(res.hargaSales).toBe(576);
+  });
+
   it('returns null sell prices when margin is null or hppBeli is 0', () => {
     const noMargin = calculateTierPrices({
       hppBeli: 290,

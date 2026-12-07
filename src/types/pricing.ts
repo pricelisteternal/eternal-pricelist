@@ -1,4 +1,20 @@
-export type UserRole = 'ADMINISTRATOR' | 'CRM' | 'SALES';
+export type UserRole = string;
+
+export interface RolePermissions {
+  code: string;
+  label: string;
+  can_view_hpp: boolean;
+  can_edit_hpp: boolean;
+  can_view_crm_price: boolean;
+  can_view_sales_price: boolean;
+  can_manage_margins: boolean;
+  can_manage_team: boolean;
+}
+
+export interface AppRole extends RolePermissions {
+  description: string | null;
+  is_system: boolean;
+}
 
 export interface Branch {
   id: string;
@@ -15,6 +31,7 @@ export interface Profile {
   branch_id: string | null;
   branch_name?: string | null;
   is_active: boolean;
+  permissions?: RolePermissions;
 }
 
 export interface QtyTier {
@@ -50,6 +67,12 @@ export interface PricelistProduct {
   satuan: string;
   is_active: boolean;
   hpp_beli: number | null;
+  penyesuaian_pasar_rp?: number | null;
+  konversi_satuan?: number | null;
+  accurate_item_id?: number | null;
+  accurate_category_name?: string | null;
+  hpp_source?: string | null;
+  last_hpp_sync_at?: string | null;
   ongkir_override_rp: number | null;
   ongkir_efektif_rp: number | null;
   hpp_efektif: number | null;
@@ -63,10 +86,60 @@ export interface ChannelMarkups {
 
 export interface PricelistPayload {
   role: UserRole;
+  permissions?: RolePermissions;
   markups: ChannelMarkups | null;
   tiers: QtyTier[];
   categories: Category[];
   products: PricelistProduct[];
+}
+
+export interface AccurateCategoryMapping {
+  accurate_category_name: string;
+  accurate_category_id: number | null;
+  target_category_id: string | null;
+  action: 'MAP' | 'SKIP';
+  item_count?: number;
+}
+
+export interface AccurateSecretStatus {
+  ready: boolean;
+  hasClientId: boolean;
+  hasClientSecret: boolean;
+  hasRefreshToken: boolean;
+  hasDirectToken: boolean;
+  hasDbId: boolean;
+  missing: string[];
+}
+
+export interface AccurateSyncPreview {
+  dbName: string;
+  totalFetchedActive: number;
+  skippedByCategory: number;
+  unchangedCount: number;
+  newProducts: Array<{
+    accurate_item_id: number;
+    accurate_category_name: string;
+    kode_barang: string;
+    nama_produk: string;
+    category_id: string;
+    satuan: string;
+    hpp_beli: number;
+    hpp_source: string;
+  }>;
+  hppChanges: Array<{
+    product_id: string;
+    kode_barang: string;
+    nama_produk: string;
+    hpp_lama: number;
+    hpp_baru: number;
+    invoice_no: string | null;
+    supplier_name: string | null;
+  }>;
+  deactivatedItems: Array<{
+    id: string;
+    kode_barang: string;
+    nama_produk: string;
+  }>;
 }
 
 export interface CategoryTierMarginRow {

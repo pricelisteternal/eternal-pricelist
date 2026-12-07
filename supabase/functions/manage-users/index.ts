@@ -77,8 +77,14 @@ Deno.serve(async (req) => {
       if (rawPassword && rawPassword.length < 6) {
         return jsonResponse(400, { error: 'Password minimal 6 karakter.' });
       }
-      if (!['ADMINISTRATOR', 'CRM', 'SALES'].includes(role)) {
-        return jsonResponse(400, { error: 'Role harus ADMINISTRATOR, CRM, atau SALES.' });
+      const role = String(payload.role ?? '').trim().toUpperCase();
+      const { data: roleRow } = await adminClient
+        .from('app_roles')
+        .select('code')
+        .eq('code', role)
+        .maybeSingle();
+      if (!roleRow) {
+        return jsonResponse(400, { error: `Role "${role}" belum terdaftar di Role Akses.` });
       }
 
       const effectivePassword =
@@ -196,9 +202,14 @@ Deno.serve(async (req) => {
       }
 
       if (payload.role !== undefined) {
-        const role = String(payload.role).toUpperCase();
-        if (!['ADMINISTRATOR', 'CRM', 'SALES'].includes(role)) {
-          return jsonResponse(400, { error: 'Role tidak valid.' });
+        const role = String(payload.role).trim().toUpperCase();
+        const { data: roleRow } = await adminClient
+          .from('app_roles')
+          .select('code')
+          .eq('code', role)
+          .maybeSingle();
+        if (!roleRow) {
+          return jsonResponse(400, { error: `Role "${role}" belum terdaftar di Role Akses.` });
         }
         if (userId === callerProfile.id && role !== 'ADMINISTRATOR') {
           return jsonResponse(400, { error: 'Anda tidak dapat menurunkan role akun sendiri.' });

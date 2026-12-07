@@ -1,5 +1,9 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type {
+  AccurateCategoryMapping,
+  AccurateSecretStatus,
+  AccurateSyncPreview,
+  AppRole,
   Branch,
   Category,
   CategoryTierMarginRow,
@@ -10,9 +14,68 @@ import type {
   PricelistProduct,
   Profile,
   QtyTier,
+  RolePermissions,
   UserRole,
 } from '../types/pricing';
 import { calculateTierPrices } from '../utils/pricing';
+
+const DEFAULT_ROLE_PERMISSIONS: Record<string, RolePermissions> = {
+  ADMINISTRATOR: {
+    code: 'ADMINISTRATOR',
+    label: 'Administrator',
+    can_view_hpp: true,
+    can_edit_hpp: true,
+    can_view_crm_price: true,
+    can_view_sales_price: true,
+    can_manage_margins: true,
+    can_manage_team: true,
+  },
+  KEPALA_PENJUALAN: {
+    code: 'KEPALA_PENJUALAN',
+    label: 'Kepala Penjualan',
+    can_view_hpp: true,
+    can_edit_hpp: false,
+    can_view_crm_price: true,
+    can_view_sales_price: true,
+    can_manage_margins: false,
+    can_manage_team: false,
+  },
+  CRM: {
+    code: 'CRM',
+    label: 'Tim CRM',
+    can_view_hpp: false,
+    can_edit_hpp: false,
+    can_view_crm_price: true,
+    can_view_sales_price: false,
+    can_manage_margins: false,
+    can_manage_team: false,
+  },
+  SALES: {
+    code: 'SALES',
+    label: 'Tim Sales',
+    can_view_hpp: false,
+    can_edit_hpp: false,
+    can_view_crm_price: false,
+    can_view_sales_price: true,
+    can_manage_margins: false,
+    can_manage_team: false,
+  },
+};
+
+export function fallbackPermissionsForRole(role: UserRole): RolePermissions {
+  return (
+    DEFAULT_ROLE_PERMISSIONS[role] ?? {
+      code: role,
+      label: role,
+      can_view_hpp: false,
+      can_edit_hpp: false,
+      can_view_crm_price: false,
+      can_view_sales_price: false,
+      can_manage_margins: false,
+      can_manage_team: false,
+    }
+  );
+}
 
 // ============================================================================
 // SAFE LOCAL PREVIEW STORE (hanya aktif bila VITE_SUPABASE_URL belum diisi)
@@ -20,8 +83,10 @@ import { calculateTierPrices } from '../utils/pricing';
 // ============================================================================
 interface DemoStore {
   branches: Branch[];
+  appRoles: AppRole[];
   profiles: Profile[];
   categories: Category[];
+  accurateMappings: AccurateCategoryMapping[];
   tiers: QtyTier[];
   margins: CategoryTierMarginRow[];
   markups: ChannelMarkups;
@@ -32,6 +97,11 @@ interface DemoStore {
     category_id: string;
     satuan: string;
     hpp_beli: number;
+    penyesuaian_pasar_rp: number;
+    konversi_satuan: number;
+    accurate_item_id: number | null;
+    accurate_category_name: string | null;
+    hpp_source: string;
     ongkir_override_rp: number | null;
     is_active: boolean;
   }>;
@@ -119,6 +189,11 @@ function createInitialDemoStore(): DemoStore {
       category_id: 'cat-cup',
       satuan: 'Pcs',
       hpp_beli: 290,
+      penyesuaian_pasar_rp: 0,
+      konversi_satuan: 1,
+      accurate_item_id: null,
+      accurate_category_name: 'GELAS CUP',
+      hpp_source: 'MANUAL',
       ongkir_override_rp: null,
       is_active: true,
     },
@@ -129,6 +204,11 @@ function createInitialDemoStore(): DemoStore {
       category_id: 'cat-cup',
       satuan: 'Pcs',
       hpp_beli: 425,
+      penyesuaian_pasar_rp: 0,
+      konversi_satuan: 1,
+      accurate_item_id: null,
+      accurate_category_name: 'GELAS CUP',
+      hpp_source: 'MANUAL',
       ongkir_override_rp: null,
       is_active: true,
     },
@@ -139,6 +219,11 @@ function createInitialDemoStore(): DemoStore {
       category_id: 'cat-lid',
       satuan: 'Pcs',
       hpp_beli: 457,
+      penyesuaian_pasar_rp: 0,
+      konversi_satuan: 1,
+      accurate_item_id: null,
+      accurate_category_name: 'TUTUP LID',
+      hpp_source: 'MANUAL',
       ongkir_override_rp: null,
       is_active: true,
     },
@@ -149,6 +234,11 @@ function createInitialDemoStore(): DemoStore {
       category_id: 'cat-paper',
       satuan: 'Pcs',
       hpp_beli: 195,
+      penyesuaian_pasar_rp: 0,
+      konversi_satuan: 1,
+      accurate_item_id: null,
+      accurate_category_name: 'PAPER',
+      hpp_source: 'MANUAL',
       ongkir_override_rp: null,
       is_active: true,
     },
@@ -159,9 +249,27 @@ function createInitialDemoStore(): DemoStore {
       category_id: 'cat-pack',
       satuan: 'Pcs',
       hpp_beli: 0,
+      penyesuaian_pasar_rp: 0,
+      konversi_satuan: 1,
+      accurate_item_id: null,
+      accurate_category_name: 'PACKAGING',
+      hpp_source: 'MANUAL',
       ongkir_override_rp: null,
       is_active: true,
     },
+  ];
+
+  const appRoles: AppRole[] = [
+    { ...DEFAULT_ROLE_PERMISSIONS.ADMINISTRATOR, description: 'Akses penuh seluruh sistem', is_system: true },
+    { ...DEFAULT_ROLE_PERMISSIONS.KEPALA_PENJUALAN, description: 'Lihat HPP, CRM & Sales (read-only)', is_system: true },
+    { ...DEFAULT_ROLE_PERMISSIONS.CRM, description: 'Hanya lihat harga CRM', is_system: true },
+    { ...DEFAULT_ROLE_PERMISSIONS.SALES, description: 'Hanya lihat harga Sales', is_system: true },
+  ];
+
+  const accurateMappings: AccurateCategoryMapping[] = [
+    { accurate_category_name: 'GELAS CUP', accurate_category_id: 1, target_category_id: 'cat-cup', action: 'MAP', item_count: 2 },
+    { accurate_category_name: 'TUTUP LID', accurate_category_id: 2, target_category_id: 'cat-lid', action: 'MAP', item_count: 1 },
+    { accurate_category_name: 'BIAYA / ASET KANTOR', accurate_category_id: 3, target_category_id: null, action: 'SKIP', item_count: 14 },
   ];
 
   const profiles: Profile[] = [
@@ -171,6 +279,16 @@ function createInitialDemoStore(): DemoStore {
       username: 'admin',
       email: 'admin@eternal.internal',
       role: 'ADMINISTRATOR',
+      branch_id: 'br-pusat',
+      branch_name: 'PUSAT',
+      is_active: true,
+    },
+    {
+      id: 'u-kepala',
+      nama: 'Supervisor Penjualan (Preview)',
+      username: 'kepala',
+      email: 'kepala@eternal.internal',
+      role: 'KEPALA_PENJUALAN',
       branch_id: 'br-pusat',
       branch_name: 'PUSAT',
       is_active: true,
@@ -219,8 +337,10 @@ function createInitialDemoStore(): DemoStore {
 
   return {
     branches,
+    appRoles,
     profiles,
     categories,
+    accurateMappings,
     tiers,
     margins,
     markups: { CRM: 1, SALES: 2 },
@@ -238,13 +358,19 @@ export function resetDemoStore() {
 }
 
 function buildDemoPricelist(role: UserRole): PricelistPayload {
+  const perms: RolePermissions =
+    demoStore.appRoles.find((r) => r.code === role) ?? fallbackPermissionsForRole(role);
   const catMap = new Map(demoStore.categories.map((c) => [c.id, c]));
   const marginMap = new Map(
     demoStore.margins.map((m) => [`${m.category_id}:${m.tier_id}`, m.margin_rp])
   );
 
   const products: PricelistProduct[] = demoStore.products
-    .filter((p) => role === 'ADMINISTRATOR' || (p.is_active && p.hpp_beli > 0))
+    .filter(
+      (p) =>
+        perms.can_edit_hpp ||
+        (p.is_active && (p.hpp_beli + p.penyesuaian_pasar_rp > 0 || perms.can_view_hpp))
+    )
     .map((p) => {
       const cat = catMap.get(p.category_id)!;
       const ongkir = p.ongkir_override_rp ?? cat.default_ongkir_rp ?? 0;
@@ -252,6 +378,7 @@ function buildDemoPricelist(role: UserRole): PricelistPayload {
         const marginRp = marginMap.get(`${p.category_id}:${t.id}`) ?? null;
         const calc = calculateTierPrices({
           hppBeli: p.hpp_beli,
+          penyesuaianPasarRp: p.penyesuaian_pasar_rp,
           ongkirEfektif: ongkir,
           marginRp,
           markups: demoStore.markups,
@@ -260,12 +387,14 @@ function buildDemoPricelist(role: UserRole): PricelistPayload {
           tier_id: t.id,
           min_qty: t.min_qty,
           label: t.label,
-          margin_rp: role === 'ADMINISTRATOR' ? marginRp : null,
-          harga_dasar: role === 'ADMINISTRATOR' ? calc.hargaDasar : null,
-          harga_crm: role === 'ADMINISTRATOR' || role === 'CRM' ? calc.hargaCrm : null,
-          harga_sales: role === 'ADMINISTRATOR' || role === 'SALES' ? calc.hargaSales : null,
+          margin_rp: perms.can_view_hpp ? marginRp : null,
+          harga_dasar: perms.can_view_hpp ? calc.hargaDasar : null,
+          harga_crm: perms.can_view_crm_price ? calc.hargaCrm : null,
+          harga_sales: perms.can_view_sales_price ? calc.hargaSales : null,
         };
       });
+
+      const hppEfektif = Math.max(0, p.hpp_beli + p.penyesuaian_pasar_rp + ongkir);
 
       return {
         id: p.id,
@@ -275,21 +404,27 @@ function buildDemoPricelist(role: UserRole): PricelistPayload {
         category_name: cat.name,
         satuan: p.satuan,
         is_active: p.is_active,
-        hpp_beli: role === 'ADMINISTRATOR' ? p.hpp_beli : null,
-        ongkir_override_rp: role === 'ADMINISTRATOR' ? p.ongkir_override_rp : null,
-        ongkir_efektif_rp: role === 'ADMINISTRATOR' ? ongkir : null,
-        hpp_efektif: role === 'ADMINISTRATOR' ? p.hpp_beli + ongkir : null,
+        hpp_beli: perms.can_view_hpp ? p.hpp_beli : null,
+        penyesuaian_pasar_rp: perms.can_view_hpp ? p.penyesuaian_pasar_rp : null,
+        konversi_satuan: perms.can_view_hpp ? p.konversi_satuan : null,
+        accurate_item_id: perms.can_view_hpp ? p.accurate_item_id : null,
+        accurate_category_name: perms.can_view_hpp ? p.accurate_category_name : null,
+        hpp_source: perms.can_view_hpp ? p.hpp_source : null,
+        ongkir_override_rp: perms.can_view_hpp ? p.ongkir_override_rp : null,
+        ongkir_efektif_rp: perms.can_view_hpp ? ongkir : null,
+        hpp_efektif: perms.can_view_hpp ? hppEfektif : null,
         tiers: tierPrices,
       };
     });
 
   return {
     role,
-    markups: role === 'ADMINISTRATOR' ? { ...demoStore.markups } : null,
+    permissions: perms,
+    markups: perms.can_manage_margins ? { ...demoStore.markups } : null,
     tiers: [...demoStore.tiers],
     categories: demoStore.categories.map((c) => ({
       ...c,
-      default_ongkir_rp: role === 'ADMINISTRATOR' ? c.default_ongkir_rp : null,
+      default_ongkir_rp: perms.can_view_hpp ? c.default_ongkir_rp : null,
     })),
     products,
   };
@@ -399,6 +534,12 @@ export async function checkCurrentSession(): Promise<AuthSessionResult> {
   }
 
   const rawBranch = (data as unknown as { branches?: { name: string } | null }).branches;
+  const { data: rolePerm } = await supabase
+    .from('app_roles')
+    .select('code, label, can_view_hpp, can_edit_hpp, can_view_crm_price, can_view_sales_price, can_manage_margins, can_manage_team')
+    .eq('code', data.role)
+    .maybeSingle();
+
   return {
     profile: {
       id: data.id,
@@ -409,6 +550,7 @@ export async function checkCurrentSession(): Promise<AuthSessionResult> {
       branch_id: data.branch_id,
       branch_name: rawBranch?.name ?? null,
       is_active: data.is_active,
+      permissions: (rolePerm as RolePermissions | null) ?? fallbackPermissionsForRole(data.role),
     },
     rejectedReason: null,
   };
@@ -611,9 +753,14 @@ export async function saveProductDetails(params: {
   category_id: string;
   satuan: string;
   hpp_beli?: number;
+  penyesuaian_pasar_rp?: number;
+  konversi_satuan?: number;
   ongkir_override_rp: number | null;
   is_active: boolean;
 }): Promise<void> {
+  const cleanPenyesuaian = Number(params.penyesuaian_pasar_rp ?? 0) || 0;
+  const cleanKonversi = Math.max(0.0001, Number(params.konversi_satuan ?? 1) || 1);
+
   if (!isSupabaseConfigured || !supabase) {
     if (params.id) {
       const target = demoStore.products.find((p) => p.id === params.id);
@@ -622,6 +769,9 @@ export async function saveProductDetails(params: {
       target.nama_produk = params.nama_produk;
       target.category_id = params.category_id;
       target.satuan = params.satuan;
+      if (params.hpp_beli !== undefined) target.hpp_beli = Math.max(0, params.hpp_beli);
+      target.penyesuaian_pasar_rp = cleanPenyesuaian;
+      target.konversi_satuan = cleanKonversi;
       target.ongkir_override_rp = params.ongkir_override_rp;
       target.is_active = params.is_active;
     } else {
@@ -631,7 +781,12 @@ export async function saveProductDetails(params: {
         nama_produk: params.nama_produk,
         category_id: params.category_id,
         satuan: params.satuan,
-        hpp_beli: params.hpp_beli ?? 0,
+        hpp_beli: Math.max(0, params.hpp_beli ?? 0),
+        penyesuaian_pasar_rp: cleanPenyesuaian,
+        konversi_satuan: cleanKonversi,
+        accurate_item_id: null,
+        accurate_category_name: null,
+        hpp_source: 'MANUAL',
         ongkir_override_rp: params.ongkir_override_rp,
         is_active: params.is_active,
       });
@@ -640,17 +795,21 @@ export async function saveProductDetails(params: {
   }
 
   if (params.id) {
-    const { error } = await supabase
-      .from('products')
-      .update({
-        kode_barang: params.kode_barang.trim(),
-        nama_produk: params.nama_produk.trim(),
-        category_id: params.category_id,
-        satuan: params.satuan.trim() || 'Pcs',
-        ongkir_override_rp: params.ongkir_override_rp,
-        is_active: params.is_active,
-      })
-      .eq('id', params.id);
+    const patch: Record<string, unknown> = {
+      kode_barang: params.kode_barang.trim(),
+      nama_produk: params.nama_produk.trim(),
+      category_id: params.category_id,
+      satuan: params.satuan.trim() || 'Pcs',
+      penyesuaian_pasar_rp: cleanPenyesuaian,
+      konversi_satuan: cleanKonversi,
+      ongkir_override_rp: params.ongkir_override_rp,
+      is_active: params.is_active,
+    };
+    if (params.hpp_beli !== undefined) {
+      patch.hpp_beli = Math.max(0, params.hpp_beli);
+      patch.hpp_source = 'MANUAL';
+    }
+    const { error } = await supabase.from('products').update(patch).eq('id', params.id);
     if (error) throw new Error(error.message);
   } else {
     const { error } = await supabase.from('products').insert({
@@ -658,7 +817,10 @@ export async function saveProductDetails(params: {
       nama_produk: params.nama_produk.trim(),
       category_id: params.category_id,
       satuan: params.satuan.trim() || 'Pcs',
-      hpp_beli: params.hpp_beli ?? 0,
+      hpp_beli: Math.max(0, params.hpp_beli ?? 0),
+      penyesuaian_pasar_rp: cleanPenyesuaian,
+      konversi_satuan: cleanKonversi,
+      hpp_source: 'MANUAL',
       ongkir_override_rp: params.ongkir_override_rp,
       is_active: params.is_active,
     });
@@ -695,6 +857,11 @@ export async function upsertMasterProducts(
           category_id: item.category_id,
           satuan: item.satuan.trim() || 'Pcs',
           hpp_beli: item.hpp_beli,
+          penyesuaian_pasar_rp: 0,
+          konversi_satuan: 1,
+          accurate_item_id: null,
+          accurate_category_name: null,
+          hpp_source: 'EXCEL_IMPORT',
           ongkir_override_rp: null,
           is_active: true,
         });
@@ -821,6 +988,188 @@ export async function createTeamMember(params: {
 
   if (error) throw new Error(error.message);
   if (data?.error) throw new Error(String(data.error));
+}
+
+// ============================================================================
+// DYNAMIC ROLES & ACCURATE CATEGORY MAPPING / API SYNC
+// ============================================================================
+
+export async function fetchAppRoles(): Promise<AppRole[]> {
+  if (!isSupabaseConfigured || !supabase) {
+    return [...demoStore.appRoles];
+  }
+
+  const { data, error } = await supabase
+    .from('app_roles')
+    .select('*')
+    .order('is_system', { ascending: false })
+    .order('label');
+
+  if (error) {
+    // Fallback cleanly if migration 003 hasn't run yet
+    return Object.values(DEFAULT_ROLE_PERMISSIONS).map((r) => ({
+      ...r,
+      description: null,
+      is_system: true,
+    }));
+  }
+  return (data ?? []) as AppRole[];
+}
+
+export async function saveAppRole(params: {
+  code: string;
+  label: string;
+  description?: string;
+  can_view_hpp: boolean;
+  can_view_crm_price: boolean;
+  can_view_sales_price: boolean;
+}): Promise<void> {
+  const cleanCode = params.code
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_]/g, '_');
+  if (!cleanCode) throw new Error('Kode role tidak valid.');
+
+  if (!isSupabaseConfigured || !supabase) {
+    const idx = demoStore.appRoles.findIndex((r) => r.code === cleanCode);
+    const nextRole: AppRole = {
+      code: cleanCode,
+      label: params.label.trim() || cleanCode,
+      description: params.description?.trim() || null,
+      is_system: idx >= 0 ? demoStore.appRoles[idx].is_system : false,
+      can_view_hpp: params.can_view_hpp,
+      can_edit_hpp: cleanCode === 'ADMINISTRATOR',
+      can_view_crm_price: params.can_view_crm_price,
+      can_view_sales_price: params.can_view_sales_price,
+      can_manage_margins: cleanCode === 'ADMINISTRATOR',
+      can_manage_team: cleanCode === 'ADMINISTRATOR',
+    };
+    if (idx >= 0) demoStore.appRoles[idx] = nextRole;
+    else demoStore.appRoles.push(nextRole);
+    return;
+  }
+
+  const { error } = await supabase.from('app_roles').upsert(
+    {
+      code: cleanCode,
+      label: params.label.trim() || cleanCode,
+      description: params.description?.trim() || null,
+      can_view_hpp: params.can_view_hpp,
+      can_edit_hpp: cleanCode === 'ADMINISTRATOR',
+      can_view_crm_price: params.can_view_crm_price,
+      can_view_sales_price: params.can_view_sales_price,
+      can_manage_margins: cleanCode === 'ADMINISTRATOR',
+      can_manage_team: cleanCode === 'ADMINISTRATOR',
+    },
+    { onConflict: 'code' }
+  );
+  if (error) throw new Error(error.message);
+}
+
+export async function fetchAccurateMappings(): Promise<AccurateCategoryMapping[]> {
+  if (!isSupabaseConfigured || !supabase) {
+    return [...demoStore.accurateMappings];
+  }
+  const { data, error } = await supabase
+    .from('accurate_category_mappings')
+    .select('accurate_category_name, accurate_category_id, target_category_id, action, item_count')
+    .order('accurate_category_name');
+  if (error) return [];
+  return (data ?? []) as AccurateCategoryMapping[];
+}
+
+export async function saveAccurateMapping(mapping: AccurateCategoryMapping): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) {
+    const idx = demoStore.accurateMappings.findIndex(
+      (m) => m.accurate_category_name === mapping.accurate_category_name
+    );
+    if (idx >= 0) demoStore.accurateMappings[idx] = mapping;
+    else demoStore.accurateMappings.push(mapping);
+    return;
+  }
+  const { error } = await supabase
+    .from('accurate_category_mappings')
+    .upsert(mapping, { onConflict: 'accurate_category_name' });
+  if (error) throw new Error(error.message);
+}
+
+export async function fetchAccurateStatus(): Promise<AccurateSecretStatus> {
+  if (!isSupabaseConfigured || !supabase) {
+    return {
+      ready: false,
+      hasClientId: false,
+      hasClientSecret: false,
+      hasRefreshToken: false,
+      hasDirectToken: false,
+      hasDbId: false,
+      missing: ['ACCURATE_CLIENT_ID', 'ACCURATE_CLIENT_SECRET', 'ACCURATE_REFRESH_TOKEN'],
+    };
+  }
+  const { data, error } = await supabase.functions.invoke('sync-accurate', {
+    body: { action: 'status' },
+  });
+  if (error || !data?.status) {
+    return {
+      ready: false,
+      hasClientId: false,
+      hasClientSecret: false,
+      hasRefreshToken: false,
+      hasDirectToken: false,
+      hasDbId: false,
+      missing: ['ACCURATE_CLIENT_ID', 'ACCURATE_CLIENT_SECRET', 'ACCURATE_REFRESH_TOKEN'],
+    };
+  }
+  return data.status as AccurateSecretStatus;
+}
+
+export async function syncAccurateCategories(): Promise<{ dbName: string; totalCategories: number }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { dbName: 'Preview Accurate DB', totalCategories: demoStore.accurateMappings.length };
+  }
+  const { data, error } = await supabase.functions.invoke('sync-accurate', {
+    body: { action: 'sync_categories' },
+  });
+  if (error) throw new Error(error.message);
+  if (data?.error) throw new Error(String(data.error));
+  return {
+    dbName: String(data.dbName ?? 'Accurate DB'),
+    totalCategories: Number(data.totalCategories ?? 0),
+  };
+}
+
+export async function previewAccurateSync(params: {
+  hppSource: 'INVOICE' | 'AVG_COST';
+  cutoffDate: string;
+}): Promise<AccurateSyncPreview> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Hubungkan API Accurate di Supabase Secrets terlebih dahulu.');
+  }
+  const { data, error } = await supabase.functions.invoke('sync-accurate', {
+    body: { action: 'preview_sync', ...params },
+  });
+  if (error) throw new Error(error.message);
+  if (data?.error) throw new Error(String(data.error));
+  return data as AccurateSyncPreview;
+}
+
+export async function applyAccurateSync(params: {
+  newProducts: AccurateSyncPreview['newProducts'];
+  hppChanges: AccurateSyncPreview['hppChanges'];
+  deactivatedIds: string[];
+}): Promise<{ insertedProducts: number; queuedApprovals: number; deactivatedCount: number }> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Mode preview tidak dapat menyimpan sync API.');
+  }
+  const { data, error } = await supabase.functions.invoke('sync-accurate', {
+    body: { action: 'apply_sync', ...params },
+  });
+  if (error) throw new Error(error.message);
+  if (data?.error) throw new Error(String(data.error));
+  return {
+    insertedProducts: Number(data.insertedProducts ?? 0),
+    queuedApprovals: Number(data.queuedApprovals ?? 0),
+    deactivatedCount: Number(data.deactivatedCount ?? 0),
+  };
 }
 
 export async function updateTeamMember(params: {

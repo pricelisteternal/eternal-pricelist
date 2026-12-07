@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from 'react';
 import { Calculator, Check, Copy, Pencil, Search } from 'lucide-react';
 import type { PricelistPayload, PricelistProduct } from '../types/pricing';
+import { fallbackPermissionsForRole } from '../services/pricelistService';
 import {
   formatNumber,
   formatRupiah,
@@ -29,19 +30,23 @@ export function PricelistCatalog({
   const simQtyId = useId();
   const tableCaptionId = useId();
 
-  const isAdmin = payload.role === 'ADMINISTRATOR';
+  const perms = payload.permissions ?? fallbackPermissionsForRole(payload.role);
+  const canViewHpp = perms.can_view_hpp;
+  const canEditHpp = perms.can_edit_hpp;
+  const canViewCrm = perms.can_view_crm_price;
+  const canViewSales = perms.can_view_sales_price;
   const parsedSimQty = Math.max(1, Number(simQty) || 0);
 
   const filteredProducts = useMemo(() => {
     const keywords = query.trim().toUpperCase().split(/\s+/).filter(Boolean);
     return payload.products.filter((p) => {
       if (selectedCategory !== 'ALL' && p.category_id !== selectedCategory) return false;
-      if (isAdmin && onlyMissingHpp && (p.hpp_beli ?? 0) > 0) return false;
+      if (canViewHpp && onlyMissingHpp && (p.hpp_beli ?? 0) > 0) return false;
       if (keywords.length === 0) return true;
       const haystack = `${p.kode_barang} ${p.nama_produk} ${p.category_name}`.toUpperCase();
       return keywords.every((kw) => haystack.includes(kw));
     });
-  }, [payload.products, query, selectedCategory, isAdmin, onlyMissingHpp]);
+  }, [payload.products, query, selectedCategory, canViewHpp, onlyMissingHpp]);
 
   async function handleCopyQuote(product: PricelistProduct, channel: 'CRM' | 'SALES') {
     const text = formatWhatsAppQuote(product, channel);
@@ -63,11 +68,13 @@ export function PricelistCatalog({
             id="catalog-heading"
             className="text-xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]"
           >
-            {isAdmin
+            {canViewHpp && canEditHpp
               ? 'Daftar Harga 9 Tier'
-              : payload.role === 'CRM'
-                ? 'Pricelist Resmi CRM'
-                : 'Pricelist Resmi Sales'}
+              : canViewHpp
+                ? `${perms.label} — Pricelist & HPP`
+                : canViewCrm && !canViewSales
+                  ? 'Pricelist Resmi CRM'
+                  : 'Pricelist Resmi Sales'}
           </h2>
           <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
             {filteredProducts.length} dari {payload.products.length} produk • 9 tier kuantitas
@@ -152,7 +159,7 @@ export function PricelistCatalog({
           </button>
         ))}
 
-        {isAdmin && (
+        {canViewHpp && (
           <label className="ml-auto flex cursor-pointer items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1 text-xs font-medium text-[var(--ink-secondary)]">
             <input
               type="checkbox"
@@ -173,7 +180,7 @@ export function PricelistCatalog({
           </p>
           <p className="mt-1 text-xs text-[var(--ink-muted)]">
             {payload.products.length === 0
-              ? 'Tambahkan produk atau import daftar barang Accurate lewat tab Kelola HPP & Import Excel.'
+              ? 'Tambahkan produk lewat menu Master Produk atau tarik data lewat Import / Sync Accurate.'
               : 'Coba kata kunci lain atau pilih kategori Semua.'}
           </p>
         </div>
@@ -191,7 +198,7 @@ export function PricelistCatalog({
             <thead>
               <tr>
                 <th scope="col">Produk &amp; Kategori</th>
-                {isAdmin && (
+                {canViewHpp && (
                   <>
                     <th scope="col">HPP Beli</th>
                     <th scope="col">Ongkir</th>
@@ -211,10 +218,11 @@ export function PricelistCatalog({
             </thead>
             <tbody>
               {filteredProducts.map((product) => {
-                const hppKosong = isAdmin && (product.hpp_beli ?? 0) <= 0;
-                const estRole = payload.role === 'CRM' ? 'CRM' : 'SALES';
+                const hppKosong = canViewHpp && (product.hpp_beli ?? 0) <= 0;
+                const estRole = canViewCrm && !canViewSales ? 'CRM' : 'SALES';
                 const simPick = pickTierForQty(product.tiers, parsedSimQty, estRole);
                 const simTotal = simPick ? simPick.unitPrice * parsedSimQty : null;
+                const marketAdj = product.penyesuaian_pasar_rp ?? 0;
 
                 return (
                   <tr key={product.id}>
@@ -237,10 +245,15 @@ export function PricelistCatalog({
                       </div>
                     </th>
 
-                    {isAdmin && (
+                    {canViewHpp && (
                       <>
                         <td data-label="HPP Beli" className="font-semibold text-[var(--ink-primary)]">
-                          {formatNumber(product.hpp_beli)}
+                          <div>{formatNumber(product.hpp_beli)}</div>
+                          {marketAdj !== 0 && (
+                            <div className="text-[10px] font-bold text-amber-700">
+                              {marketAdj > 0 ? `+${formatNumber(marketAdj)}` : formatNumber(marketAdj)} pasar
+                            </div>
+                          )}
                         </td>
                         <td data-label="Ongkir" className="text-[var(--ink-secondary)]">
                           +{formatNumber(product.ongkir_efektif_rp)}
@@ -258,7 +271,7 @@ export function PricelistCatalog({
                     )}
 
                     {product.tiers.map((tier) => {
-                      if (isAdmin) {
+                      if (canViewHpp || (canViewCrm && canViewSales)) {
                         const unsetMargin = tier.margin_rp === null;
                         return (
                           <td key={tier.tier_id} data-label={tier.label}>
@@ -266,26 +279,32 @@ export function PricelistCatalog({
                               <span className="text-xs text-[var(--ink-muted)]" title="Margin tier belum diatur">
                                 Belum diatur
                               </span>
-                            ) : (product.hpp_beli ?? 0) <= 0 ? (
+                            ) : (product.hpp_beli ?? 0) + marketAdj <= 0 ? (
                               <span className="text-xs text-[var(--ink-muted)]">+{formatNumber(tier.margin_rp)}</span>
                             ) : (
                               <div className="flex flex-col items-end leading-tight">
-                                <span className="text-xs font-bold text-blue-700">
-                                  CRM: {formatNumber(tier.harga_crm)}
-                                </span>
-                                <span className="text-xs font-bold text-[var(--brand-700)]">
-                                  SLS: {formatNumber(tier.harga_sales)}
-                                </span>
-                                <span className="text-[10px] text-[var(--ink-muted)]">
-                                  Mrg +{formatNumber(tier.margin_rp)}
-                                </span>
+                                {canViewCrm && (
+                                  <span className="text-xs font-bold text-blue-700">
+                                    CRM: {formatNumber(tier.harga_crm)}
+                                  </span>
+                                )}
+                                {canViewSales && (
+                                  <span className="text-xs font-bold text-[var(--brand-700)]">
+                                    SLS: {formatNumber(tier.harga_sales)}
+                                  </span>
+                                )}
+                                {canViewHpp && (
+                                  <span className="text-[10px] text-[var(--ink-muted)]">
+                                    Mrg +{formatNumber(tier.margin_rp)}
+                                  </span>
+                                )}
                               </div>
                             )}
                           </td>
                         );
                       }
 
-                      const price = payload.role === 'CRM' ? tier.harga_crm : tier.harga_sales;
+                      const price = canViewCrm ? tier.harga_crm : canViewSales ? tier.harga_sales : null;
                       return (
                         <td
                           key={tier.tier_id}
@@ -314,7 +333,7 @@ export function PricelistCatalog({
 
                     <td data-label="Aksi">
                       <div className="flex items-center justify-end gap-1.5">
-                        {isAdmin ? (
+                        {canViewCrm && canViewSales ? (
                           <>
                             <button
                               type="button"
@@ -342,27 +361,27 @@ export function PricelistCatalog({
                               )}
                               CRM
                             </button>
-                            {onRequestHppEdit && (
+                            {canEditHpp && onRequestHppEdit && (
                               <button
                                 type="button"
                                 onClick={() => onRequestHppEdit(product)}
                                 className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-white px-2.5 py-1 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
-                                title={`Ajukan ubah HPP ${product.nama_produk}`}
+                                title={`Edit produk & HPP ${product.nama_produk}`}
                               >
                                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                                HPP
+                                Edit
                               </button>
                             )}
                           </>
-                        ) : (
+                        ) : canViewCrm || canViewSales ? (
                           <button
                             type="button"
                             onClick={() =>
-                              handleCopyQuote(product, payload.role === 'CRM' ? 'CRM' : 'SALES')
+                              handleCopyQuote(product, canViewCrm && !canViewSales ? 'CRM' : 'SALES')
                             }
                             className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[var(--brand-700)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--brand-600)]"
                           >
-                            {copiedId === `${product.id}-${payload.role}` ? (
+                            {copiedId === `${product.id}-${canViewCrm && !canViewSales ? 'CRM' : 'SALES'}` ? (
                               <>
                                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
                                 Tersalin
@@ -374,6 +393,8 @@ export function PricelistCatalog({
                               </>
                             )}
                           </button>
+                        ) : (
+                          <span className="text-xs text-[var(--ink-muted)]">—</span>
                         )}
                       </div>
                     </td>

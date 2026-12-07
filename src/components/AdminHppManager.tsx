@@ -1,11 +1,26 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { Download, FileSpreadsheet, Plus, Search, Upload } from 'lucide-react';
+import {
+  CheckCircle2,
+  CloudDownload,
+  Download,
+  FileSpreadsheet,
+  HelpCircle,
+  Lock,
+  Plus,
+  Search,
+  Upload,
+} from 'lucide-react';
 import type {
+  AccurateSecretStatus,
+  AccurateSyncPreview,
   ParsedPurchaseCandidate,
   PricelistPayload,
   PricelistProduct,
 } from '../types/pricing';
 import {
+  applyAccurateSync,
+  fetchAccurateStatus,
+  previewAccurateSync,
   saveProductDetails,
   submitHppChangeRequests,
   upsertMasterProducts,
@@ -54,6 +69,18 @@ export function AdminHppManager({
 
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Accurate Online API sync state (secrets stored strictly in Supabase Edge Secrets)
+  const [accStatus, setAccStatus] = useState<AccurateSecretStatus | null>(null);
+  const [accSource, setAccSource] = useState<'INVOICE' | 'AVG_COST'>('INVOICE');
+  const [accCutoffDate, setAccCutoffDate] = useState('2025-01-01');
+  const [accPreview, setAccPreview] = useState<AccurateSyncPreview | null>(null);
+  const [showApiGuide, setShowApiGuide] = useState(false);
+  const [accBusy, setAccBusy] = useState(false);
+
+  useEffect(() => {
+    void fetchAccurateStatus().then(setAccStatus);
+  }, []);
 
   const searchId = useId();
   const hppInputId = useId();
@@ -325,27 +352,188 @@ export function AdminHppManager({
     }
   }
 
+  async function handlePreviewAccurateApi() {
+    setAccBusy(true);
+    setErrorMsg(null);
+    try {
+      const preview = await previewAccurateSync({
+        hppSource: accSource,
+        cutoffDate: accCutoffDate || '2025-01-01',
+      });
+      setAccPreview(preview);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menarik preview dari API Accurate.');
+    } finally {
+      setAccBusy(false);
+    }
+  }
+
+  async function handleApplyAccurateApi() {
+    if (!accPreview) return;
+    setAccBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await applyAccurateSync({
+        newProducts: accPreview.newProducts,
+        hppChanges: accPreview.hppChanges,
+        deactivatedIds: accPreview.deactivatedItems.map((d) => d.id),
+      });
+      setAccPreview(null);
+      await onSubmitted(
+        `Sync Accurate selesai: ${res.insertedProducts} produk baru, ${res.queuedApprovals} usulan HPP masuk Approval, ${res.deactivatedCount} produk dinonaktifkan.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menerapkan hasil sync Accurate.');
+    } finally {
+      setAccBusy(false);
+    }
+  }
+
   return (
     <section aria-labelledby="hpp-manager-heading" className="space-y-5">
       <div className="apple-card flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 id="hpp-manager-heading" className="text-xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
-            Kelola Produk &amp; Import Excel Accurate
+            Import &amp; Sync Accurate Online
           </h2>
           <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-            Import daftar barang resmi dari Accurate Online atau ajukan perubahan harga beli dari
-            faktur ke Approval Administrator.
+            Tarik otomatis barang aktif &amp; HPP dari API Accurate Online (kredensial aman di
+            Supabase Secrets) atau import via Excel Accurate.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowNewForm((prev) => !prev)}
-          className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-[var(--brand-700)] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[var(--brand-600)]"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          Tambah Produk
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowApiGuide((prev) => !prev)}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-white px-4 py-2 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+          >
+            <HelpCircle className="h-4 w-4 text-[var(--brand-700)]" aria-hidden="true" />
+            Panduan API Accurate
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowNewForm((prev) => !prev)}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-[var(--brand-700)] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[var(--brand-600)]"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Tambah Produk
+          </button>
+        </div>
+      </div>
+
+      {/* Panduan Keamanan & Sambung API Accurate */}
+      {showApiGuide && (
+        <div className="apple-card space-y-2 border-emerald-200 bg-emerald-50/40 p-5 text-xs text-[var(--ink-primary)]">
+          <div className="flex items-center gap-2 font-bold text-[var(--brand-700)]">
+            <Lock className="h-4 w-4" aria-hidden="true" />
+            Cara Aman Menghubungkan API Accurate (Tanpa Publish ke GitHub)
+          </div>
+          <ol className="list-decimal space-y-1 pl-5 text-[var(--ink-secondary)]">
+            <li>
+              Buka portal <strong>account.accurate.id</strong> → menu <strong>Developer / OAuth App</strong>, buat aplikasi baru untuk mendapatkan <strong>Client ID</strong> &amp; <strong>Client Secret</strong>.
+            </li>
+            <li>
+              Berikan izin (<em>scope</em>): <code>item_view</code>, <code>item_category_view</code>, dan <code>purchase_invoice_view</code>, lalu lakukan OAuth login sekali untuk memperoleh <strong>Refresh Token</strong>.
+            </li>
+            <li>
+              Simpan rahasia hanya di <strong>Supabase Dashboard → Edge Functions → Secrets</strong> (<code>ACCURATE_CLIENT_ID</code>, <code>ACCURATE_CLIENT_SECRET</code>, <code>ACCURATE_REFRESH_TOKEN</code>) — tidak pernah masuk ke GitHub atau browser.
+            </li>
+            <li>
+              Pastikan kategori Accurate sudah dipetakan di menu <strong>Master Produk → Mapping Kategori</strong> agar barang non-jual (aset/biaya) terfilter otomatis.
+            </li>
+          </ol>
+        </div>
+      )}
+
+      {/* Panel Sync API Accurate Online */}
+      <div className="apple-card space-y-4 p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--brand-50)] text-[var(--brand-700)]">
+              <CloudDownload className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-[var(--ink-primary)]">
+                Sync API Accurate Online (Barang Aktif Saja)
+              </h3>
+              <p className="text-xs text-[var(--ink-muted)]">
+                {accStatus?.ready ? (
+                  <span className="inline-flex items-center gap-1 font-semibold text-[var(--brand-700)]">
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Kredensial Supabase Secrets siap digunakan
+                  </span>
+                ) : (
+                  <span>
+                    Menunggu kredensial di Supabase Secrets ({accStatus?.missing.join(', ') || 'ACCURATE_CLIENT_ID, ACCURATE_CLIENT_SECRET, ACCURATE_REFRESH_TOKEN'})
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-end gap-2">
+            <div>
+              <label htmlFor="acc-source" className="mb-1 block text-[11px] font-semibold text-[var(--ink-muted)]">
+                Sumber HPP (Database 2020+)
+              </label>
+              <select
+                id="acc-source"
+                value={accSource}
+                onChange={(e) => setAccSource(e.target.value as 'INVOICE' | 'AVG_COST')}
+                className="min-h-9 rounded-xl border border-[var(--border-strong)] bg-white px-3 py-1 text-xs font-semibold"
+              >
+                <option value="INVOICE">Faktur Pembelian Terbaru</option>
+                <option value="AVG_COST">HPP Rata-Rata (avgCost)</option>
+              </select>
+            </div>
+
+            {accSource === 'INVOICE' && (
+              <div>
+                <label htmlFor="acc-cutoff" className="mb-1 block text-[11px] font-semibold text-[var(--ink-muted)]">
+                  Batas Faktur Mulai
+                </label>
+                <input
+                  id="acc-cutoff"
+                  type="date"
+                  value={accCutoffDate}
+                  onChange={(e) => setAccCutoffDate(e.target.value)}
+                  className="min-h-9 rounded-xl border border-[var(--border-strong)] bg-white px-2.5 py-1 text-xs font-semibold"
+                />
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={accBusy || !accStatus?.ready}
+              onClick={() => void handlePreviewAccurateApi()}
+              className="min-h-9 rounded-full bg-[var(--brand-700)] px-4 py-1.5 text-xs font-bold text-white hover:bg-[var(--brand-600)] disabled:opacity-45"
+            >
+              {accBusy ? 'Menarik Data...' : 'Tarik Preview Accurate'}
+            </button>
+          </div>
+        </div>
+
+        {accPreview && (
+          <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-bold text-[var(--ink-primary)]">
+                Hasil Tarikan {accPreview.dbName}: {accPreview.newProducts.length} produk baru •{' '}
+                {accPreview.hppChanges.length} perubahan HPP • {accPreview.deactivatedItems.length}{' '}
+                barang disuspend ({accPreview.skippedByCategory} di-skip kategori)
+              </p>
+              <button
+                type="button"
+                disabled={accBusy}
+                onClick={() => void handleApplyAccurateApi()}
+                className="min-h-9 rounded-full bg-[var(--brand-700)] px-4 py-1.5 text-xs font-bold text-white hover:bg-[var(--brand-600)]"
+              >
+                Terapkan &amp; Kirim ke Approval
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {errorMsg && (
