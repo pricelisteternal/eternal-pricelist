@@ -143,8 +143,8 @@ describe('Role-based access control & approval workflow', () => {
     await user.click(screen.getByRole('button', { name: /^Batal$/i }));
     expect(screen.queryByRole('heading', { name: /Tambah Anggota Baru/i })).not.toBeInTheDocument();
 
-    // Edit existing member (name & Google email whitelist)
-    await user.click(screen.getByRole('button', { name: /Edit Kepala Penjualan \(Preview\)/i }));
+    // Edit existing member by clicking their row (name & Google email whitelist)
+    await user.click(screen.getByRole('button', { name: /Kepala Penjualan \(Preview\)/i }));
     expect(screen.getByRole('heading', { name: /Edit Data Anggota/i })).toBeInTheDocument();
     const editNamaInput = screen.getByLabelText(/Nama Lengkap/i);
     await user.clear(editNamaInput);

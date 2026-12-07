@@ -111,8 +111,8 @@ dialog:not(.drawer-dialog):modal {
   max-height: min(92dvh, 720px);
   overflow-y: auto;
   width: 100%;
-  box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.22);
-  animation: dialogPopIn 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: 0 16px 32px -8px rgba(0, 0, 0, 0.16);
+  animation: dialogPopIn 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 dialog::backdrop {
@@ -137,8 +137,8 @@ dialog.drawer-dialog:modal {
   padding: 0;
   background: var(--bg-sidebar);
   color: var(--ink-primary);
-  box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.22);
-  animation: drawerSlideIn 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: 0 16px 32px -8px rgba(0, 0, 0, 0.16);
+  animation: drawerSlideIn 170ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -148,16 +148,15 @@ dialog.drawer-dialog:modal {
   }
 }
 
-/* Responsive semantic table container with sticky column & header */
+/* Responsive semantic table container with sticky column & header (no container-type reflow overhead) */
 .table-wrapper {
   overflow: auto;
   max-inline-size: 100%;
-  max-block-size: min(72dvh, 740px);
-  container-type: inline-size;
+  max-block-size: min(76dvh, 780px);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 20px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.025);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.025);
 }
 
 .pricelist-table {
@@ -219,8 +218,8 @@ dialog.drawer-dialog:modal {
   vertical-align: middle;
 }
 
-/* Container query adaptation for narrow viewports */
-@container (width < 640px) {
+/* Responsive card transformation for compact mobile viewports */
+@media (max-width: 639px) {
   .pricelist-table.adaptive-mobile,
   .pricelist-table.adaptive-mobile thead,
   .pricelist-table.adaptive-mobile tbody,

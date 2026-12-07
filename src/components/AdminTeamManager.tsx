@@ -96,6 +96,7 @@ export function AdminTeamManager({
   const [showPassword, setShowPassword] = useState(false);
   const [role, setRole] = useState<UserRole>('SALES');
   const [branchId, setBranchId] = useState<string>('');
+  const [editIsActive, setEditIsActive] = useState<boolean>(true);
   const [newBranchName, setNewBranchName] = useState('');
 
   const [busy, setBusy] = useState(false);
@@ -201,6 +202,7 @@ export function AdminTeamManager({
     setShowPassword(false);
     setRole(target.role);
     setBranchId(target.branch_id ?? '');
+    setEditIsActive(target.is_active);
     setModalError(null);
     setMemberModalMode('edit');
   }
@@ -215,6 +217,7 @@ export function AdminTeamManager({
     setShowPassword(false);
     setRole('SALES');
     setBranchId('');
+    setEditIsActive(true);
     setModalError(null);
   }
 
@@ -265,6 +268,7 @@ export function AdminTeamManager({
           email: emailPatch,
           role: editingProfile.id === currentUserId ? undefined : role,
           branch_id: branchId || null,
+          is_active: editingProfile.id === currentUserId ? undefined : editIsActive,
           password: password || undefined,
         });
         const savedName = nama.trim();
@@ -471,15 +475,12 @@ export function AdminTeamManager({
               <th scope="col">Role Akses</th>
               <th scope="col">Cabang</th>
               <th scope="col">Status</th>
-              <th scope="col" className="text-center">
-                Aksi
-              </th>
             </tr>
           </thead>
           <tbody>
             {filteredProfiles.length === 0 ? (
               <tr>
-                <td colSpan={5} className="py-10 text-center text-xs text-[var(--ink-muted)]">
+                <td colSpan={4} className="py-10 text-center text-xs text-[var(--ink-muted)]">
                   Tidak ada anggota yang cocok dengan pencarian atau filter ini.
                 </td>
               </tr>
@@ -583,28 +584,6 @@ export function AdminTeamManager({
                         />
                         {p.is_active ? 'Aktif' : 'Nonaktif'}
                       </span>
-                    </td>
-                    <td data-label="Aksi">
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => openEditModal(p)}
-                          aria-label={`Edit ${p.nama}`}
-                          className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-[var(--border-strong)] bg-white px-2.5 py-1 text-xs font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--bg-subtle)] disabled:opacity-40"
-                        >
-                          <Pencil className="h-3 w-3 text-[var(--ink-muted)]" aria-hidden="true" />
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy || isSelf}
-                          onClick={() => void handleInlineUpdate(p.id, { is_active: !p.is_active })}
-                          className="min-h-9 rounded-xl border border-[var(--border-strong)] bg-white px-3 py-1 text-xs font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--bg-subtle)] disabled:opacity-40"
-                        >
-                          {p.is_active ? 'Nonaktifkan' : 'Aktifkan'}
-                        </button>
-                      </div>
                     </td>
                   </tr>
                 );
@@ -914,24 +893,60 @@ export function AdminTeamManager({
             )}
           </div>
 
-          {/* Cabang Opsional */}
-          <div>
-            <label htmlFor={userBranchId} className="mb-1 block text-xs font-semibold">
-              Cabang (Opsional)
-            </label>
-            <select
-              id={userBranchId}
-              value={branchId}
-              onChange={(e) => setBranchId(e.target.value)}
-              className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2 text-sm"
-            >
-              <option value="">— Tanpa Cabang / Umum —</option>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
+          {/* Cabang & Status Akun */}
+          <div className={isEditMode ? 'grid gap-3 sm:grid-cols-2' : ''}>
+            <div>
+              <label htmlFor={userBranchId} className="mb-1 block text-xs font-semibold">
+                Cabang (Opsional)
+              </label>
+              <select
+                id={userBranchId}
+                value={branchId}
+                onChange={(e) => setBranchId(e.target.value)}
+                className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2 text-sm"
+              >
+                <option value="">— Tanpa Cabang / Umum —</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {isEditMode && (
+              <div>
+                <p className="mb-1 text-xs font-semibold text-[var(--ink-primary)]">Status Akun</p>
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--bg-subtle)] p-1">
+                  <button
+                    type="button"
+                    disabled={editingProfile?.id === currentUserId}
+                    aria-pressed={editIsActive}
+                    onClick={() => setEditIsActive(true)}
+                    className={`min-h-8 rounded-lg px-2 py-1 text-xs font-semibold transition disabled:opacity-60 ${
+                      editIsActive
+                        ? 'bg-white text-[var(--brand-700)] shadow-xs'
+                        : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    Aktif
+                  </button>
+                  <button
+                    type="button"
+                    disabled={editingProfile?.id === currentUserId}
+                    aria-pressed={!editIsActive}
+                    onClick={() => setEditIsActive(false)}
+                    className={`min-h-8 rounded-lg px-2 py-1 text-xs font-semibold transition disabled:opacity-60 ${
+                      !editIsActive
+                        ? 'bg-white text-[var(--danger-600)] shadow-xs'
+                        : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    Nonaktif
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">

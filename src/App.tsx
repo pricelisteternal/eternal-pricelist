@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   CheckSquare,
   LogOut,
@@ -30,10 +30,19 @@ import {
 import { isSupabaseConfigured } from './lib/supabase';
 import { LoginView } from './components/LoginView';
 import { PricelistCatalog } from './components/PricelistCatalog';
-import { AdminApprovalQueue } from './components/AdminApprovalQueue';
-import { AdminHppManager } from './components/AdminHppManager';
-import { AdminMarginSettings } from './components/AdminMarginSettings';
-import { AdminTeamManager } from './components/AdminTeamManager';
+
+const AdminApprovalQueue = lazy(() =>
+  import('./components/AdminApprovalQueue').then((m) => ({ default: m.AdminApprovalQueue }))
+);
+const AdminHppManager = lazy(() =>
+  import('./components/AdminHppManager').then((m) => ({ default: m.AdminHppManager }))
+);
+const AdminMarginSettings = lazy(() =>
+  import('./components/AdminMarginSettings').then((m) => ({ default: m.AdminMarginSettings }))
+);
+const AdminTeamManager = lazy(() =>
+  import('./components/AdminTeamManager').then((m) => ({ default: m.AdminTeamManager }))
+);
 
 type AdminTab = 'catalog' | 'approval' | 'hpp' | 'margin' | 'team';
 
@@ -87,18 +96,20 @@ export function App() {
     setLoadingData(true);
     setDataError(null);
     try {
-      const pricelist = await fetchPricelist();
-      setPayload(pricelist);
-
       if (userProfile.role === 'ADMINISTRATOR') {
-        const [reqs, team, brs] = await Promise.all([
+        const [pricelist, reqs, team, brs] = await Promise.all([
+          fetchPricelist(),
           fetchHppChangeRequests(),
           fetchTeamProfiles(),
           fetchBranches(),
         ]);
+        setPayload(pricelist);
         setRequests(reqs);
         setTeamProfiles(team);
         setBranches(brs);
+      } else {
+        const pricelist = await fetchPricelist();
+        setPayload(pricelist);
       }
     } catch (err) {
       setDataError(err instanceof Error ? err.message : 'Gagal memuat data pricelist.');
@@ -353,23 +364,17 @@ export function App() {
         Lewati ke konten utama
       </a>
 
-      {/* Sidebar Kiri Slideable untuk Desktop (>= 1024px) */}
+      {/* Sidebar Kiri untuk Desktop (>= 1024px) - Instant zero-reflow toggle */}
       <aside
         id={desktopSidebarId}
         aria-hidden={!desktopSidebarOpen}
-        className={`hidden lg:sticky lg:top-0 lg:block lg:h-dvh lg:shrink-0 lg:overflow-hidden lg:bg-[var(--bg-sidebar)] lg:transition-[width,opacity,visibility] lg:duration-200 lg:ease-out ${
+        className={
           desktopSidebarOpen
-            ? 'lg:visible lg:w-64 lg:border-r lg:border-[var(--border-subtle)] lg:opacity-100'
-            : 'lg:pointer-events-none lg:invisible lg:w-0 lg:border-r-0 lg:opacity-0'
-        }`}
+            ? 'hidden lg:sticky lg:top-0 lg:block lg:h-dvh lg:w-64 lg:shrink-0 lg:border-r lg:border-[var(--border-subtle)] lg:bg-[var(--bg-sidebar)]'
+            : 'hidden'
+        }
       >
-        <div
-          className={`h-full w-64 transition-transform duration-200 ease-out ${
-            desktopSidebarOpen ? 'translate-x-0' : '-translate-x-6'
-          }`}
-        >
-          {renderSidebarContent(profile, false)}
-        </div>
+        {renderSidebarContent(profile, false)}
       </aside>
 
       {/* Drawer Navigasi Slide untuk Layar Kecil (< 1024px) */}
@@ -387,9 +392,9 @@ export function App() {
 
       {/* Area Konten Utama */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Header Ringkas (Tombol slide sidebar di desktop + Tombol drawer di layar kecil) */}
-        <header className="sticky top-0 z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-4 py-3 backdrop-blur-sm sm:px-6 lg:px-8">
-          <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-3">
+        {/* Header Ringkas Solid (Tanpa backdrop-blur agar ringan di GPU) */}
+        <header className="sticky top-0 z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 sm:px-6 lg:px-8">
+          <div className="flex w-full items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
@@ -447,18 +452,18 @@ export function App() {
           </div>
         </header>
 
-        <div aria-live="polite" className="mx-auto w-full max-w-[1320px] px-4 pt-3 sm:px-6 lg:px-8">
-          {toastMsg && (
+        {toastMsg && (
+          <div aria-live="polite" className="w-full px-4 pt-3 sm:px-6 lg:px-8">
             <div className="rounded-2xl border border-emerald-200 bg-[var(--brand-50)] px-4 py-2.5 text-xs font-semibold text-[var(--brand-700)]">
               {toastMsg}
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1320px] min-w-0 flex-1 space-y-5 px-4 py-5 sm:px-6 lg:px-8"
+          className="w-full min-w-0 flex-1 space-y-4 px-4 py-5 sm:px-6 lg:px-8"
         >
           {dataError && (
             <div
@@ -476,8 +481,8 @@ export function App() {
             </div>
           )}
 
-          {/* Ringkasan Angka Real-Time untuk Administrator */}
-          {isAdmin && payload && (
+          {/* Ringkasan Angka Real-Time hanya di Master Pricelist agar sub-tab fokus & lapang */}
+          {isAdmin && payload && activeTab === 'catalog' && (
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <button
                 type="button"
@@ -562,52 +567,62 @@ export function App() {
                 />
               )}
 
-              {isAdmin && activeTab === 'approval' && (
-                <AdminApprovalQueue
-                  requests={requests}
-                  loading={loadingData}
-                  onRefresh={() => loadWorkspaceData(profile)}
-                  onDecided={async (msg) => {
-                    showToast(msg);
-                    await loadWorkspaceData(profile);
-                  }}
-                />
-              )}
+              {isAdmin && activeTab !== 'catalog' && (
+                <Suspense
+                  fallback={
+                    <div className="apple-card p-10 text-center text-xs text-[var(--ink-muted)]">
+                      Memuat halaman...
+                    </div>
+                  }
+                >
+                  {activeTab === 'approval' && (
+                    <AdminApprovalQueue
+                      requests={requests}
+                      loading={loadingData}
+                      onRefresh={() => loadWorkspaceData(profile)}
+                      onDecided={async (msg) => {
+                        showToast(msg);
+                        await loadWorkspaceData(profile);
+                      }}
+                    />
+                  )}
 
-              {isAdmin && activeTab === 'hpp' && (
-                <AdminHppManager
-                  payload={payload}
-                  preselectedProduct={preselectedProduct}
-                  onClearPreselected={() => setPreselectedProduct(null)}
-                  onSubmitted={async (msg) => {
-                    showToast(msg);
-                    await loadWorkspaceData(profile);
-                  }}
-                />
-              )}
+                  {activeTab === 'hpp' && (
+                    <AdminHppManager
+                      payload={payload}
+                      preselectedProduct={preselectedProduct}
+                      onClearPreselected={() => setPreselectedProduct(null)}
+                      onSubmitted={async (msg) => {
+                        showToast(msg);
+                        await loadWorkspaceData(profile);
+                      }}
+                    />
+                  )}
 
-              {isAdmin && activeTab === 'margin' && (
-                <AdminMarginSettings
-                  payload={payload}
-                  onSaved={async (msg) => {
-                    showToast(msg);
-                    await loadWorkspaceData(profile);
-                  }}
-                />
-              )}
+                  {activeTab === 'margin' && (
+                    <AdminMarginSettings
+                      payload={payload}
+                      onSaved={async (msg) => {
+                        showToast(msg);
+                        await loadWorkspaceData(profile);
+                      }}
+                    />
+                  )}
 
-              {isAdmin && activeTab === 'team' && (
-                <AdminTeamManager
-                  profiles={teamProfiles}
-                  branches={branches}
-                  currentUserId={profile.id}
-                  loading={loadingData}
-                  onRefresh={() => loadWorkspaceData(profile)}
-                  onUpdated={async (msg) => {
-                    showToast(msg);
-                    await loadWorkspaceData(profile);
-                  }}
-                />
+                  {activeTab === 'team' && (
+                    <AdminTeamManager
+                      profiles={teamProfiles}
+                      branches={branches}
+                      currentUserId={profile.id}
+                      loading={loadingData}
+                      onRefresh={() => loadWorkspaceData(profile)}
+                      onUpdated={async (msg) => {
+                        showToast(msg);
+                        await loadWorkspaceData(profile);
+                      }}
+                    />
+                  )}
+                </Suspense>
               )}
             </>
           ) : null}

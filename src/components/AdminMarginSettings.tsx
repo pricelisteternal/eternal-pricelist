@@ -97,9 +97,10 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
   }
 
   return (
-    <section aria-labelledby="margin-heading" className="space-y-5">
-      <div className="apple-card flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+    <section aria-labelledby="margin-heading" className="space-y-4">
+      {/* Toolbar Penuh: Judul + Persentase SALES & CRM + Simpan Setting dalam 1 Bar Rapi */}
+      <div className="apple-card flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0">
           <h2 id="margin-heading" className="text-xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
             Setting Margin, Ongkir &amp; Persentase
           </h2>
@@ -108,15 +109,55 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={loading || saving}
-          onClick={() => setConfirmOpen(true)}
-          className="inline-flex min-h-10 items-center gap-2 rounded-full bg-[var(--brand-700)] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[var(--brand-600)] disabled:opacity-50"
-        >
-          <Save className="h-4 w-4" aria-hidden="true" />
-          Simpan Setting
-        </button>
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="w-36">
+            <label htmlFor={salesInputId} className="mb-1 block text-[11px] font-bold text-[var(--brand-700)]">
+              Kenaikan Harga SALES (%)
+            </label>
+            <div className="relative">
+              <input
+                id={salesInputId}
+                type="text"
+                inputMode="decimal"
+                value={salesPct}
+                onChange={(e) => setSalesPct(e.target.value.replace(/[^0-9.]/g, ''))}
+                className="tabular-nums min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] py-1.5 pr-7 pl-3 text-right text-sm font-bold focus:bg-white"
+              />
+              <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs font-bold text-[var(--ink-muted)]">
+                %
+              </span>
+            </div>
+          </div>
+
+          <div className="w-36">
+            <label htmlFor={crmInputId} className="mb-1 block text-[11px] font-bold text-blue-700">
+              Kenaikan Harga CRM (%)
+            </label>
+            <div className="relative">
+              <input
+                id={crmInputId}
+                type="text"
+                inputMode="decimal"
+                value={crmPct}
+                onChange={(e) => setCrmPct(e.target.value.replace(/[^0-9.]/g, ''))}
+                className="tabular-nums min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] py-1.5 pr-7 pl-3 text-right text-sm font-bold focus:bg-white"
+              />
+              <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs font-bold text-[var(--ink-muted)]">
+                %
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={loading || saving}
+            onClick={() => setConfirmOpen(true)}
+            className="inline-flex min-h-10 items-center gap-2 rounded-full bg-[var(--brand-700)] px-5 py-2 text-xs font-bold text-white transition hover:bg-[var(--brand-600)] disabled:opacity-50"
+          >
+            <Save className="h-4 w-4" aria-hidden="true" />
+            Simpan Setting
+          </button>
+        </div>
       </div>
 
       {errorMsg && (
@@ -127,47 +168,6 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
           {errorMsg}
         </div>
       )}
-
-      {/* Pengkali Persentase CRM vs Sales */}
-      <div className="grid gap-4 rounded-xl border border-[var(--border-subtle)] bg-white p-5 sm:grid-cols-2 lg:max-w-xl">
-        <div>
-          <label htmlFor={salesInputId} className="mb-1 block text-xs font-bold text-[var(--brand-700)]">
-            Kenaikan Harga SALES (%)
-          </label>
-          <div className="relative">
-            <input
-              id={salesInputId}
-              type="text"
-              inputMode="decimal"
-              value={salesPct}
-              onChange={(e) => setSalesPct(e.target.value.replace(/[^0-9.]/g, ''))}
-              className="tabular-nums min-h-11 w-full rounded-lg border border-[var(--border-strong)] py-2 pr-8 pl-3 text-right text-sm font-bold"
-            />
-            <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs font-bold text-[var(--ink-muted)]">
-              %
-            </span>
-          </div>
-        </div>
-
-        <div>
-          <label htmlFor={crmInputId} className="mb-1 block text-xs font-bold text-blue-700">
-            Kenaikan Harga CRM (%)
-          </label>
-          <div className="relative">
-            <input
-              id={crmInputId}
-              type="text"
-              inputMode="decimal"
-              value={crmPct}
-              onChange={(e) => setCrmPct(e.target.value.replace(/[^0-9.]/g, ''))}
-              className="tabular-nums min-h-11 w-full rounded-lg border border-[var(--border-strong)] py-2 pr-8 pl-3 text-right text-sm font-bold"
-            />
-            <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs font-bold text-[var(--ink-muted)]">
-              %
-            </span>
-          </div>
-        </div>
-      </div>
 
       {/* Matriks 8 Kategori x 9 Tier */}
       <div
