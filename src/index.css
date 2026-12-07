@@ -2,23 +2,26 @@
 
 :root {
   --bg-page: #f5f5f7;
+  --bg-sidebar: #fbfbfd;
   --bg-surface: #ffffff;
-  --bg-subtle: #f0f0f3;
+  --bg-subtle: #f0f0f5;
   --bg-track: #e8e8ed;
   --ink-primary: #1d1d1f;
-  --ink-secondary: #515154;
+  --ink-secondary: #424245;
   --ink-muted: #6e6e73;
   --brand-700: #007a4d;
   --brand-600: #008f5a;
-  --brand-50: #edf8f3;
+  --brand-50: #ecf8f2;
   --blue-700: #0066cc;
-  --blue-50: #eef6ff;
+  --blue-50: #edf5ff;
   --border-subtle: rgba(0, 0, 0, 0.08);
   --border-strong: rgba(0, 0, 0, 0.16);
   --danger-600: #c9182b;
   --danger-50: #fff2f3;
   --warn-700: #9a5b00;
   --warn-50: #fff9eb;
+  --font-display: 'Comic Sans MS', 'Chalkboard SE', 'Comic Neue', -apple-system, BlinkMacSystemFont,
+    sans-serif;
 }
 
 * {
@@ -32,8 +35,7 @@ body {
   min-height: 100dvh;
   background-color: var(--bg-page);
   color: var(--ink-primary);
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Segoe UI',
-    Roboto, Helvetica, Arial, sans-serif;
+  font-family: var(--font-display);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -70,16 +72,17 @@ body {
 .apple-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: 16px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  border-radius: 20px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.025), 0 1px 2px rgba(0, 0, 0, 0.03);
 }
 
 /* Native <dialog> modal scrolling and backdrop lock */
-dialog:modal {
+dialog.confirm-modal:modal,
+dialog:not(.drawer-dialog):modal {
   overscroll-behavior: contain;
   margin: auto;
   border: 1px solid var(--border-subtle);
-  border-radius: 18px;
+  border-radius: 20px;
   padding: 0;
   background: var(--bg-surface);
   color: var(--ink-primary);
@@ -94,6 +97,25 @@ dialog::backdrop {
   overscroll-behavior: contain;
 }
 
+/* Native <dialog> slide-out navigation drawer for compact screens */
+dialog.drawer-dialog:modal {
+  overscroll-behavior: contain;
+  margin: 0;
+  inset-block: 0;
+  inset-inline-start: 0;
+  height: 100dvh;
+  max-height: 100dvh;
+  width: min(82dvw, 290px);
+  max-width: 290px;
+  border: 0;
+  border-right: 1px solid var(--border-subtle);
+  border-radius: 0 20px 20px 0;
+  padding: 0;
+  background: var(--bg-sidebar);
+  color: var(--ink-primary);
+  box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.22);
+}
+
 /* Responsive semantic table container with sticky column & header */
 .table-wrapper {
   overflow: auto;
@@ -102,8 +124,8 @@ dialog::backdrop {
   container-type: inline-size;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: 16px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  border-radius: 20px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.025);
 }
 
 .pricelist-table {
@@ -120,10 +142,10 @@ dialog::backdrop {
   background-color: #fafafa;
   color: var(--ink-muted);
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: 0.01em;
   white-space: nowrap;
-  padding: 0.75rem 0.875rem;
+  padding: 0.8125rem 0.9375rem;
   border-bottom: 1px solid var(--border-subtle);
   text-align: right;
 }
@@ -141,7 +163,7 @@ dialog::backdrop {
   background-color: var(--bg-surface);
   text-align: left;
   font-weight: 600;
-  padding: 0.8125rem 0.875rem;
+  padding: 0.875rem 0.9375rem;
   border-bottom: 1px solid var(--border-subtle);
   border-right: 1px solid var(--border-subtle);
   min-width: 240px;
@@ -149,7 +171,7 @@ dialog::backdrop {
 
 .pricelist-table tbody tr:hover th[scope="row"],
 .pricelist-table tbody tr:hover td {
-  background-color: #f9f9fb;
+  background-color: #f8f8fb;
 }
 
 .pricelist-table tbody tr:last-child th[scope="row"],
@@ -158,7 +180,7 @@ dialog::backdrop {
 }
 
 .pricelist-table tbody td {
-  padding: 0.8125rem 0.875rem;
+  padding: 0.875rem 0.9375rem;
   border-bottom: 1px solid var(--border-subtle);
   text-align: right;
   white-space: nowrap;
@@ -183,7 +205,7 @@ dialog::backdrop {
   .pricelist-table.adaptive-mobile tbody tr {
     margin: 0.75rem;
     border: 1px solid var(--border-subtle);
-    border-radius: 12px;
+    border-radius: 14px;
     overflow: hidden;
     background: var(--bg-surface);
   }
@@ -206,16 +228,22 @@ dialog::backdrop {
 
   .pricelist-table.adaptive-mobile tbody td[data-label]::before {
     content: attr(data-label);
-    font-weight: 600;
+    font-weight: 700;
     color: var(--ink-secondary);
     text-align: left;
   }
 }
 
-/* Prevent iOS auto-zoom on form controls */
+/* Prevent iOS auto-zoom and keep Comic Sans MS consistent on form controls */
+input:not([type="checkbox"]):not([type="radio"]),
+select,
+textarea,
+button {
+  font-family: inherit;
+}
+
 input:not([type="checkbox"]):not([type="radio"]),
 select,
 textarea {
-  font: inherit;
   font-size: max(1rem, 1em);
 }

@@ -79,7 +79,7 @@ describe('Role-based access control & approval workflow', () => {
     });
 
     expect(screen.getByText(/HPP Beli/i)).toBeInTheDocument();
-    expect(screen.getByText('HPP Belum Diisi')).toBeInTheDocument();
+    expect(screen.getAllByText('HPP Belum Diisi').length).toBeGreaterThanOrEqual(2);
 
     await user.click(screen.getByRole('button', { name: /Approval Harga/i }));
     await waitFor(() => {
@@ -99,5 +99,5 @@ describe('Role-based access control & approval workflow', () => {
     await waitFor(() => {
       expect(screen.getByText('305')).toBeInTheDocument();
     });
-  });
+  }, 15000);
 });

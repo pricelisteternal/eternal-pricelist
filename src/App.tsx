@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   CheckSquare,
   LogOut,
+  Menu,
   RefreshCw,
   Sliders,
   Tags,
   Upload,
   Users,
+  X,
 } from 'lucide-react';
 import type {
   Branch,
@@ -38,6 +40,7 @@ export function App() {
   const [booting, setBooting] = useState(true);
   const [authRejectMsg, setAuthRejectMsg] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<AdminTab>('catalog');
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   const [payload, setPayload] = useState<PricelistPayload | null>(null);
   const [requests, setRequests] = useState<HppChangeRequest[]>([]);
@@ -47,6 +50,9 @@ export function App() {
   const [dataError, setDataError] = useState<string | null>(null);
   const [preselectedProduct, setPreselectedProduct] = useState<PricelistProduct | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const drawerRef = useRef<HTMLDialogElement>(null);
+  const drawerId = useId();
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -98,6 +104,27 @@ export function App() {
     };
   }, [loadWorkspaceData]);
 
+  useEffect(() => {
+    const el = drawerRef.current;
+    if (!el) return;
+    if (drawerOpen && !el.open) {
+      el.showModal();
+    } else if (!drawerOpen && el.open) {
+      el.close();
+    }
+  }, [drawerOpen]);
+
+  useEffect(() => {
+    const el = drawerRef.current;
+    if (!el) return;
+    const handleClose = () => {
+      el.returnValue = '';
+      setDrawerOpen(false);
+    };
+    el.addEventListener('close', handleClose);
+    return () => el.removeEventListener('close', handleClose);
+  }, []);
+
   async function handleLoginSuccess(loggedProfile: Profile) {
     setAuthRejectMsg(null);
     setProfile(loggedProfile);
@@ -106,6 +133,7 @@ export function App() {
   }
 
   async function handleLogout() {
+    setDrawerOpen(false);
     await signOut();
     setProfile(null);
     setPayload(null);
@@ -134,47 +162,147 @@ export function App() {
 
   const isAdmin = profile.role === 'ADMINISTRATOR';
   const pendingApprovalCount = requests.filter((r) => r.status === 'PENDING').length;
+  const totalProducts = payload?.products.length ?? 0;
+  const missingHppCount =
+    payload?.products.filter((p) => (p.hpp_beli ?? 0) <= 0).length ?? 0;
+  const activeTeamCount = teamProfiles.filter((t) => t.is_active).length;
 
-  return (
-    <div className="min-h-dvh bg-[var(--bg-page)]">
-      <a href="#main-content" className="skip-link visually-hidden">
-        Lewati ke konten utama
-      </a>
+  const navItems: Array<{
+    id: AdminTab;
+    label: string;
+    icon: typeof Tags;
+    badge?: number;
+  }> = [
+    { id: 'catalog', label: 'Master Pricelist', icon: Tags },
+    { id: 'approval', label: 'Approval Harga', icon: CheckSquare, badge: pendingApprovalCount },
+    { id: 'hpp', label: 'Kelola HPP & Import', icon: Upload },
+    { id: 'margin', label: 'Setting Margin & %', icon: Sliders },
+    { id: 'team', label: 'Kelola Tim & Cabang', icon: Users },
+  ];
 
-      <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-5 py-3 sm:px-8">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--brand-700)] text-xs font-bold text-white">
-              ET
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-[15px] font-bold tracking-[-0.015em] text-[var(--ink-primary)]">
-                  Eternal Pricelist
-                </h1>
-                {!isSupabaseConfigured && (
-                  <span className="rounded-full bg-[var(--warn-50)] px-2 py-0.5 text-[10px] font-semibold text-[var(--warn-700)]">
-                    PREVIEW
-                  </span>
-                )}
+  function selectTab(tab: AdminTab) {
+    setActiveTab(tab);
+    setDrawerOpen(false);
+  }
+
+  function renderSidebarContent(activeProfile: Profile, inDrawer = false) {
+    return (
+      <div className="flex h-full flex-col justify-between p-4">
+        <div className="space-y-6">
+          {/* Brand Header */}
+          <div className="flex items-center justify-between gap-2 px-1.5 pt-1">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--brand-700)] text-xs font-bold text-white shadow-xs">
+                ET
               </div>
-              <p className="text-xs text-[var(--ink-muted)]">
-                {profile.nama}
-                {profile.branch_name ? ` • ${profile.branch_name}` : ''}
-              </p>
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-bold tracking-tight text-[var(--ink-primary)]">
+                    Eternal
+                  </span>
+                  {!isSupabaseConfigured && (
+                    <span className="rounded-full bg-[var(--warn-50)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--warn-700)]">
+                      DEMO
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-[var(--ink-muted)]">Pricelist Internal</p>
+              </div>
             </div>
+
+            {inDrawer && (
+              <button
+                type="button"
+                aria-label="Tutup menu"
+                autoFocus
+                onClick={() => setDrawerOpen(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <span className="rounded-full bg-[var(--bg-subtle)] px-3 py-1 text-[11px] font-semibold tracking-wide text-[var(--ink-secondary)]">
-              {profile.role}
-            </span>
+          {/* Menu Navigasi */}
+          {isAdmin ? (
+            <nav aria-label="Navigasi Administrator" className="space-y-1">
+              <p className="px-2.5 pb-1 text-[11px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
+                Menu Kontrol
+              </p>
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => selectTab(item.id)}
+                    className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[13px] transition ${
+                      active
+                        ? 'bg-white font-bold text-[var(--brand-700)] shadow-xs ring-1 ring-black/[0.06]'
+                        : 'font-medium text-[var(--ink-secondary)] hover:bg-black/[0.04] hover:text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon
+                        className={`h-4 w-4 shrink-0 ${
+                          active ? 'text-[var(--brand-700)]' : 'text-[var(--ink-muted)]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      {item.label}
+                    </span>
+                    {item.badge !== undefined && item.badge > 0 && (
+                      <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-bold text-amber-950">
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          ) : (
+            <nav aria-label="Navigasi Pengguna" className="space-y-1">
+              <p className="px-2.5 pb-1 text-[11px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
+                Katalog Harga
+              </p>
+              <button
+                type="button"
+                aria-current="page"
+                onClick={() => setDrawerOpen(false)}
+                className="flex min-h-10 w-full items-center gap-2.5 rounded-xl bg-white px-3 py-2 text-left text-[13px] font-bold text-[var(--brand-700)] shadow-xs ring-1 ring-black/[0.06]"
+              >
+                <Tags className="h-4 w-4 text-[var(--brand-700)]" aria-hidden="true" />
+                Pricelist {activeProfile.role}
+              </button>
+            </nav>
+          )}
+        </div>
 
+        {/* Kartu Profil & Aksi Bawah Sidebar */}
+        <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-white p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="truncate text-xs font-bold text-[var(--ink-primary)]">
+                {activeProfile.nama}
+              </p>
+              <span className="shrink-0 rounded-full bg-[var(--brand-50)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand-700)]">
+                {activeProfile.role}
+              </span>
+            </div>
+            <p className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
+              @{activeProfile.username}
+              {activeProfile.branch_name ? ` • ${activeProfile.branch_name}` : ''}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               disabled={loadingData}
-              onClick={() => void loadWorkspaceData(profile)}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] transition hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+              onClick={() => void loadWorkspaceData(activeProfile)}
+              className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-white px-2.5 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--bg-subtle)] disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 text-[var(--ink-muted)] ${loadingData ? 'animate-spin' : ''}`}
@@ -186,195 +314,253 @@ export function App() {
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--danger-600)] transition hover:bg-[var(--danger-50)]"
+              className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-white px-2.5 py-1.5 text-xs font-semibold text-[var(--danger-600)] transition hover:bg-[var(--danger-50)]"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               Keluar
             </button>
           </div>
         </div>
-
-        {isAdmin && (
-          <div className="mx-auto max-w-[1440px] px-5 pb-3 sm:px-8">
-            <nav
-              aria-label="Navigasi Administrator"
-              className="inline-flex max-w-full gap-1 overflow-x-auto rounded-xl bg-[var(--bg-track)] p-1"
-            >
-              <button
-                type="button"
-                aria-current={activeTab === 'catalog' ? 'page' : undefined}
-                onClick={() => setActiveTab('catalog')}
-                className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
-                  activeTab === 'catalog'
-                    ? 'bg-white text-[var(--ink-primary)] shadow-xs'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                <Tags className="h-3.5 w-3.5" aria-hidden="true" />
-                Master Pricelist
-              </button>
-
-              <button
-                type="button"
-                aria-current={activeTab === 'approval' ? 'page' : undefined}
-                onClick={() => setActiveTab('approval')}
-                className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
-                  activeTab === 'approval'
-                    ? 'bg-white text-[var(--ink-primary)] shadow-xs'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                Approval Harga
-                {pendingApprovalCount > 0 && (
-                  <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-amber-950">
-                    {pendingApprovalCount}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                aria-current={activeTab === 'hpp' ? 'page' : undefined}
-                onClick={() => setActiveTab('hpp')}
-                className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
-                  activeTab === 'hpp'
-                    ? 'bg-white text-[var(--ink-primary)] shadow-xs'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                Kelola HPP &amp; Import Excel
-              </button>
-
-              <button
-                type="button"
-                aria-current={activeTab === 'margin' ? 'page' : undefined}
-                onClick={() => setActiveTab('margin')}
-                className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
-                  activeTab === 'margin'
-                    ? 'bg-white text-[var(--ink-primary)] shadow-xs'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                <Sliders className="h-3.5 w-3.5" aria-hidden="true" />
-                Setting Margin &amp; %
-              </button>
-
-              <button
-                type="button"
-                aria-current={activeTab === 'team' ? 'page' : undefined}
-                onClick={() => setActiveTab('team')}
-                className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
-                  activeTab === 'team'
-                    ? 'bg-white text-[var(--ink-primary)] shadow-xs'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                Kelola Tim &amp; Cabang
-              </button>
-            </nav>
-          </div>
-        )}
-      </header>
-
-      <div aria-live="polite" className="mx-auto max-w-[1440px] px-5 pt-3 sm:px-8">
-        {toastMsg && (
-          <div className="rounded-xl border border-emerald-200 bg-[var(--brand-50)] px-4 py-2.5 text-xs font-semibold text-[var(--brand-700)]">
-            {toastMsg}
-          </div>
-        )}
       </div>
+    );
+  }
 
-      <main id="main-content" tabIndex={-1} className="mx-auto max-w-[1440px] px-5 py-6 sm:px-8">
-        {dataError && (
-          <div
-            role="alert"
-            className="mb-6 flex items-center justify-between gap-4 rounded-2xl border border-red-200 bg-[var(--danger-50)] p-4 text-sm text-[var(--danger-600)]"
-          >
-            <span className="font-medium">{dataError}</span>
-            <button
-              type="button"
-              onClick={() => void loadWorkspaceData(profile)}
-              className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold"
+  return (
+    <div className="min-h-dvh bg-[var(--bg-page)] lg:flex">
+      <a href="#main-content" className="skip-link visually-hidden">
+        Lewati ke konten utama
+      </a>
+
+      {/* Sidebar Kiri Tetap untuk Desktop (>= 1024px) */}
+      <aside className="hidden lg:sticky lg:top-0 lg:block lg:h-dvh lg:w-64 lg:shrink-0 lg:border-r lg:border-[var(--border-subtle)] lg:bg-[var(--bg-sidebar)]">
+        {renderSidebarContent(profile, false)}
+      </aside>
+
+      {/* Drawer Navigasi untuk Layar Kecil (< 1024px) */}
+      <dialog
+        ref={drawerRef}
+        id={drawerId}
+        aria-label="Menu navigasi"
+        className="drawer-dialog"
+        onClick={(e) => {
+          if (e.target === drawerRef.current) setDrawerOpen(false);
+        }}
+      >
+        {renderSidebarContent(profile, true)}
+      </dialog>
+
+      {/* Area Konten Utama */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Header Ringkas (Tombol menu di layar kecil + Judul halaman di desktop) */}
+        <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                aria-label="Buka menu"
+                aria-expanded={drawerOpen}
+                aria-controls={drawerId}
+                onClick={() => setDrawerOpen(true)}
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-white text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] lg:hidden"
+              >
+                <Menu className="h-5 w-5" aria-hidden="true" />
+              </button>
+
+              <div>
+                <h1 className="text-lg font-bold tracking-tight text-[var(--ink-primary)] sm:text-xl">
+                  {isAdmin
+                    ? navItems.find((i) => i.id === activeTab)?.label ?? 'Master Pricelist'
+                    : `Pricelist ${profile.role}`}
+                </h1>
+                <p className="text-xs text-[var(--ink-muted)]">
+                  Portal Harga Internal Eternal • {profile.nama}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 lg:hidden">
+              <button
+                type="button"
+                disabled={loadingData}
+                onClick={() => void loadWorkspaceData(profile)}
+                aria-label="Refresh data"
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-white text-[var(--ink-primary)]"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${loadingData ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <div aria-live="polite" className="mx-auto w-full max-w-[1320px] px-4 pt-3 sm:px-6 lg:px-8">
+          {toastMsg && (
+            <div className="rounded-2xl border border-emerald-200 bg-[var(--brand-50)] px-4 py-2.5 text-xs font-semibold text-[var(--brand-700)]">
+              {toastMsg}
+            </div>
+          )}
+        </div>
+
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-[1320px] flex-1 space-y-5 px-4 py-5 sm:px-6 lg:px-8"
+        >
+          {dataError && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-4 rounded-2xl border border-red-200 bg-[var(--danger-50)] p-4 text-sm text-[var(--danger-600)]"
             >
-              Coba Lagi
-            </button>
-          </div>
-        )}
+              <span className="font-medium">{dataError}</span>
+              <button
+                type="button"
+                onClick={() => void loadWorkspaceData(profile)}
+                className="rounded-xl border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold"
+              >
+                Coba Lagi
+              </button>
+            </div>
+          )}
 
-        {loadingData && !payload ? (
-          <div className="apple-card p-12 text-center text-sm text-[var(--ink-muted)]">
-            Mengambil data pricelist terbaru...
-          </div>
-        ) : payload ? (
-          <>
-            {(!isAdmin || activeTab === 'catalog') && (
-              <PricelistCatalog
-                payload={payload}
-                onNotify={showToast}
-                onRequestHppEdit={
-                  isAdmin
-                    ? (prod) => {
-                        setPreselectedProduct(prod);
-                        setActiveTab('hpp');
-                      }
-                    : undefined
-                }
-              />
-            )}
+          {/* Ringkasan Angka Real-Time untuk Administrator */}
+          {isAdmin && payload && (
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <button
+                type="button"
+                onClick={() => setActiveTab('catalog')}
+                className="apple-card p-4 text-left transition hover:border-black/15"
+              >
+                <p className="text-[11px] font-semibold text-[var(--ink-muted)]">Total Produk</p>
+                <p className="tabular-nums mt-1 text-2xl font-bold text-[var(--ink-primary)]">
+                  {totalProducts}
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                  {payload.categories.length} kategori • {payload.tiers.length} tier
+                </p>
+              </button>
 
-            {isAdmin && activeTab === 'approval' && (
-              <AdminApprovalQueue
-                requests={requests}
-                loading={loadingData}
-                onRefresh={() => loadWorkspaceData(profile)}
-                onDecided={async (msg) => {
-                  showToast(msg);
-                  await loadWorkspaceData(profile);
-                }}
-              />
-            )}
+              <button
+                type="button"
+                onClick={() => setActiveTab('hpp')}
+                className="apple-card p-4 text-left transition hover:border-black/15"
+              >
+                <p className="text-[11px] font-semibold text-[var(--ink-muted)]">
+                  HPP Belum Diisi
+                </p>
+                <p className="tabular-nums mt-1 text-2xl font-bold text-[var(--warn-700)]">
+                  {missingHppCount}
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                  Import dari Accurate
+                </p>
+              </button>
 
-            {isAdmin && activeTab === 'hpp' && (
-              <AdminHppManager
-                payload={payload}
-                preselectedProduct={preselectedProduct}
-                onClearPreselected={() => setPreselectedProduct(null)}
-                onSubmitted={async (msg) => {
-                  showToast(msg);
-                  await loadWorkspaceData(profile);
-                }}
-              />
-            )}
+              <button
+                type="button"
+                onClick={() => setActiveTab('approval')}
+                className="apple-card p-4 text-left transition hover:border-black/15"
+              >
+                <p className="text-[11px] font-semibold text-[var(--ink-muted)]">
+                  Menunggu Approval
+                </p>
+                <p className="tabular-nums mt-1 text-2xl font-bold text-[var(--brand-700)]">
+                  {pendingApprovalCount}
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                  Usulan ubah harga beli
+                </p>
+              </button>
 
-            {isAdmin && activeTab === 'margin' && (
-              <AdminMarginSettings
-                payload={payload}
-                onSaved={async (msg) => {
-                  showToast(msg);
-                  await loadWorkspaceData(profile);
-                }}
-              />
-            )}
+              <button
+                type="button"
+                onClick={() => setActiveTab('team')}
+                className="apple-card p-4 text-left transition hover:border-black/15"
+              >
+                <p className="text-[11px] font-semibold text-[var(--ink-muted)]">Tim Aktif</p>
+                <p className="tabular-nums mt-1 text-2xl font-bold text-[var(--ink-primary)]">
+                  {activeTeamCount}
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                  {branches.length} cabang terdaftar
+                </p>
+              </button>
+            </div>
+          )}
 
-            {isAdmin && activeTab === 'team' && (
-              <AdminTeamManager
-                profiles={teamProfiles}
-                branches={branches}
-                currentUserId={profile.id}
-                loading={loadingData}
-                onRefresh={() => loadWorkspaceData(profile)}
-                onUpdated={async (msg) => {
-                  showToast(msg);
-                  await loadWorkspaceData(profile);
-                }}
-              />
-            )}
-          </>
-        ) : null}
-      </main>
+          {loadingData && !payload ? (
+            <div className="apple-card p-12 text-center text-sm text-[var(--ink-muted)]">
+              Mengambil data pricelist terbaru...
+            </div>
+          ) : payload ? (
+            <>
+              {(!isAdmin || activeTab === 'catalog') && (
+                <PricelistCatalog
+                  payload={payload}
+                  onNotify={showToast}
+                  onRequestHppEdit={
+                    isAdmin
+                      ? (prod) => {
+                          setPreselectedProduct(prod);
+                          setActiveTab('hpp');
+                        }
+                      : undefined
+                  }
+                />
+              )}
+
+              {isAdmin && activeTab === 'approval' && (
+                <AdminApprovalQueue
+                  requests={requests}
+                  loading={loadingData}
+                  onRefresh={() => loadWorkspaceData(profile)}
+                  onDecided={async (msg) => {
+                    showToast(msg);
+                    await loadWorkspaceData(profile);
+                  }}
+                />
+              )}
+
+              {isAdmin && activeTab === 'hpp' && (
+                <AdminHppManager
+                  payload={payload}
+                  preselectedProduct={preselectedProduct}
+                  onClearPreselected={() => setPreselectedProduct(null)}
+                  onSubmitted={async (msg) => {
+                    showToast(msg);
+                    await loadWorkspaceData(profile);
+                  }}
+                />
+              )}
+
+              {isAdmin && activeTab === 'margin' && (
+                <AdminMarginSettings
+                  payload={payload}
+                  onSaved={async (msg) => {
+                    showToast(msg);
+                    await loadWorkspaceData(profile);
+                  }}
+                />
+              )}
+
+              {isAdmin && activeTab === 'team' && (
+                <AdminTeamManager
+                  profiles={teamProfiles}
+                  branches={branches}
+                  currentUserId={profile.id}
+                  loading={loadingData}
+                  onRefresh={() => loadWorkspaceData(profile)}
+                  onUpdated={async (msg) => {
+                    showToast(msg);
+                    await loadWorkspaceData(profile);
+                  }}
+                />
+              )}
+            </>
+          ) : null}
+        </main>
+      </div>
     </div>
   );
 }

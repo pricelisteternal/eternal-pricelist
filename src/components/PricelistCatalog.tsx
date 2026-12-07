@@ -64,7 +64,7 @@ export function PricelistCatalog({
             className="text-xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]"
           >
             {isAdmin
-              ? 'Master Pricelist'
+              ? 'Daftar Harga 9 Tier'
               : payload.role === 'CRM'
                 ? 'Pricelist Resmi CRM'
                 : 'Pricelist Resmi Sales'}
