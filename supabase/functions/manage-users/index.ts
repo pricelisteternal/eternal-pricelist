@@ -63,7 +63,7 @@ Deno.serve(async (req) => {
       const hasRealEmail = Boolean(rawEmail);
       const email = rawEmail || `${username}@eternal.internal`;
       const rawPassword = String(payload.password ?? '');
-      const role = String(payload.role ?? '').toUpperCase();
+      const role = String(payload.role ?? '').trim().toUpperCase();
       const branchId = payload.branch_id ? String(payload.branch_id) : null;
 
       if (!nama || !username) {
@@ -77,7 +77,6 @@ Deno.serve(async (req) => {
       if (rawPassword && rawPassword.length < 6) {
         return jsonResponse(400, { error: 'Password minimal 6 karakter.' });
       }
-      const role = String(payload.role ?? '').trim().toUpperCase();
       const { data: roleRow } = await adminClient
         .from('app_roles')
         .select('code')
