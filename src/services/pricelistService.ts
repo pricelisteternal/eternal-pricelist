@@ -1102,7 +1102,7 @@ export async function fetchAccurateStatus(): Promise<AccurateSecretStatus> {
       hasRefreshToken: false,
       hasDirectToken: false,
       hasDbId: false,
-      missing: ['ACCURATE_CLIENT_ID', 'ACCURATE_CLIENT_SECRET', 'ACCURATE_REFRESH_TOKEN'],
+      missing: ['ACCURATE_API_TOKEN', 'ACCURATE_SIGNATURE_SECRET'],
     };
   }
   const { data, error } = await supabase.functions.invoke('sync-accurate', {
@@ -1116,7 +1116,7 @@ export async function fetchAccurateStatus(): Promise<AccurateSecretStatus> {
       hasRefreshToken: false,
       hasDirectToken: false,
       hasDbId: false,
-      missing: ['ACCURATE_CLIENT_ID', 'ACCURATE_CLIENT_SECRET', 'ACCURATE_REFRESH_TOKEN'],
+      missing: ['ACCURATE_API_TOKEN', 'ACCURATE_SIGNATURE_SECRET'],
     };
   }
   return data.status as AccurateSecretStatus;

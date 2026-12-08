@@ -1,7 +1,7 @@
 // Supabase Edge Function: sync-accurate
 // Menghubungkan Master Produk & Import HPP Web dengan Accurate Online Open API.
-// Seluruh rahasia (ACCURATE_CLIENT_ID, ACCURATE_CLIENT_SECRET, ACCURATE_REFRESH_TOKEN, ACCURATE_DB_ID)
-// disimpan aman di Supabase Edge Function Secrets — TIDAK PERNAH ada di GitHub/frontend.
+// Mendukung metode API Token (ACCURATE_API_TOKEN + ACCURATE_SIGNATURE_SECRET) maupun OAuth.
+// Seluruh rahasia disimpan aman di Supabase Edge Function Secrets — TIDAK PERNAH ada di GitHub/frontend.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 
@@ -19,20 +19,22 @@ function jsonResponse(status: number, body: Record<string, unknown>) {
 }
 
 function getSecretStatus() {
+  const apiToken = Deno.env.get('ACCURATE_API_TOKEN')?.trim() ?? '';
+  const signatureSecret = Deno.env.get('ACCURATE_SIGNATURE_SECRET')?.trim() ?? '';
   const clientId = Deno.env.get('ACCURATE_CLIENT_ID')?.trim() ?? '';
   const clientSecret = Deno.env.get('ACCURATE_CLIENT_SECRET')?.trim() ?? '';
   const refreshToken = Deno.env.get('ACCURATE_REFRESH_TOKEN')?.trim() ?? '';
   const accessToken = Deno.env.get('ACCURATE_ACCESS_TOKEN')?.trim() ?? '';
   const dbId = Deno.env.get('ACCURATE_DB_ID')?.trim() ?? '';
 
+  const hasApiTokenAuth = Boolean(apiToken && signatureSecret);
   const hasOAuthRefresh = Boolean(clientId && clientSecret && refreshToken);
-  const ready = hasOAuthRefresh || Boolean(accessToken);
+  const ready = hasApiTokenAuth || hasOAuthRefresh || Boolean(accessToken);
 
   const missing: string[] = [];
-  if (!accessToken) {
-    if (!clientId) missing.push('ACCURATE_CLIENT_ID');
-    if (!clientSecret) missing.push('ACCURATE_CLIENT_SECRET');
-    if (!refreshToken) missing.push('ACCURATE_REFRESH_TOKEN');
+  if (!ready) {
+    if (!apiToken) missing.push('ACCURATE_API_TOKEN');
+    if (!signatureSecret) missing.push('ACCURATE_SIGNATURE_SECRET');
   }
 
   return {
@@ -40,10 +42,42 @@ function getSecretStatus() {
     hasClientId: Boolean(clientId),
     hasClientSecret: Boolean(clientSecret),
     hasRefreshToken: Boolean(refreshToken),
-    hasDirectToken: Boolean(accessToken),
+    hasDirectToken: Boolean(accessToken || apiToken),
     hasDbId: Boolean(dbId),
     missing,
   };
+}
+
+async function parseJsonSafe(res: Response, context: string) {
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`Respon tidak valid dari Accurate (${context}, HTTP ${res.status}).`);
+  }
+}
+
+async function signAccurateTimestamp(timestamp: string, secret: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(timestamp));
+  const bytes = new Uint8Array(sig);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+interface AccurateClient {
+  dbName: string;
+  get: (pathAndQuery: string) => Promise<Record<string, unknown>>;
 }
 
 async function getAccurateAccessToken(): Promise<string> {
@@ -56,7 +90,7 @@ async function getAccurateAccessToken(): Promise<string> {
 
   if (!clientId || !clientSecret || !refreshToken) {
     throw new Error(
-      'Kredensial Accurate belum lengkap di Supabase Secrets (butuh ACCURATE_CLIENT_ID, ACCURATE_CLIENT_SECRET, ACCURATE_REFRESH_TOKEN).'
+      'Kredensial Accurate belum lengkap di Supabase Secrets (butuh ACCURATE_API_TOKEN + ACCURATE_SIGNATURE_SECRET).'
     );
   }
 
@@ -75,23 +109,60 @@ async function getAccurateAccessToken(): Promise<string> {
     body: body.toString(),
   });
 
-  const json = await res.json();
+  const json = await parseJsonSafe(res, 'oauth/token');
   if (!res.ok || !json.access_token) {
     throw new Error(json.error_description || json.error || 'Gagal refresh access token Accurate.');
   }
   return String(json.access_token);
 }
 
-async function parseJsonSafe(res: Response, context: string) {
-  const text = await res.text();
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error(`Respon tidak valid dari Accurate (${context}, HTTP ${res.status}).`);
-  }
-}
+async function connectAccurate(): Promise<AccurateClient> {
+  const apiToken = Deno.env.get('ACCURATE_API_TOKEN')?.trim() ?? '';
+  const signatureSecret = Deno.env.get('ACCURATE_SIGNATURE_SECRET')?.trim() ?? '';
 
-async function openAccurateDatabase(accessToken: string): Promise<{ host: string; session: string; dbName: string }> {
+  if (apiToken && signatureSecret) {
+    const ts = new Date().toISOString();
+    const sig = await signAccurateTimestamp(ts, signatureSecret);
+    const infoRes = await fetch('https://account.accurate.id/api/api-token.do', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiToken}`,
+        'X-Api-Timestamp': ts,
+        'X-Api-Signature': sig,
+      },
+    });
+    const infoJson = await parseJsonSafe(infoRes, 'api-token');
+    const host = String(infoJson?.d?.database?.host ?? '');
+    const dbName = String(infoJson?.d?.database?.alias ?? 'Database Accurate');
+    if (!infoRes.ok || infoJson?.s === false || !host) {
+      const msg = Array.isArray(infoJson?.d) ? infoJson.d.join(', ') : infoJson?.message || 'Gagal membuka database via API Token.';
+      throw new Error(msg);
+    }
+
+    return {
+      dbName,
+      get: async (pathAndQuery: string) => {
+        const reqTs = new Date().toISOString();
+        const reqSig = await signAccurateTimestamp(reqTs, signatureSecret);
+        const res = await fetch(`${host}/accurate/api${pathAndQuery}`, {
+          headers: {
+            Authorization: `Bearer ${apiToken}`,
+            'X-Api-Timestamp': reqTs,
+            'X-Api-Signature': reqSig,
+          },
+        });
+        const json = await parseJsonSafe(res, pathAndQuery.split('?')[0]);
+        if (!res.ok || json.s === false) {
+          const msg = Array.isArray(json?.d) ? json.d.join(', ') : json?.message || 'Accurate API error';
+          throw new Error(msg);
+        }
+        return json;
+      },
+    };
+  }
+
+  // Fallback OAuth2 Session Flow
+  const accessToken = await getAccurateAccessToken();
   let dbId = Deno.env.get('ACCURATE_DB_ID')?.trim() ?? '';
   let dbName = 'Database Accurate';
 
@@ -116,26 +187,26 @@ async function openAccurateDatabase(accessToken: string): Promise<{ host: string
     throw new Error(openJson?.d?.[0] || 'Gagal membuka sesi database Accurate (open-db.do).');
   }
 
-  return {
-    host: String(openJson.host),
-    session: String(openJson.session),
-    dbName,
-  };
-}
+  const host = String(openJson.host);
+  const session = String(openJson.session);
 
-async function accurateGet(host: string, accessToken: string, session: string, pathAndQuery: string) {
-  const res = await fetch(`${host}/accurate/api${pathAndQuery}`, {
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'X-Session-ID': session,
+  return {
+    dbName,
+    get: async (pathAndQuery: string) => {
+      const res = await fetch(`${host}/accurate/api${pathAndQuery}`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'X-Session-ID': session,
+        },
+      });
+      const json = await parseJsonSafe(res, pathAndQuery.split('?')[0]);
+      if (!res.ok || json.s === false) {
+        const msg = Array.isArray(json?.d) ? json.d.join(', ') : json?.message || 'Accurate API error';
+        throw new Error(msg);
+      }
+      return json;
     },
-  });
-  const json = await parseJsonSafe(res, pathAndQuery.split('?')[0]);
-  if (!res.ok || json.s === false) {
-    const msg = Array.isArray(json?.d) ? json.d.join(', ') : json?.message || 'Accurate API error';
-    throw new Error(msg);
-  }
-  return json;
+  };
 }
 
 function formatAccurateDate(isoDate: string): string {
@@ -186,17 +257,13 @@ Deno.serve(async (req) => {
       return jsonResponse(200, { status: getSecretStatus() });
     }
 
-    const token = await getAccurateAccessToken();
-    const db = await openAccurateDatabase(token);
+    const acc = await connectAccurate();
 
     if (action === 'sync_categories') {
       const allCategories: Array<{ id: number; name: string; itemCount?: number }> = [];
       let page = 1;
       while (page <= 20) {
-        const res = await accurateGet(
-          db.host,
-          token,
-          db.session,
+        const res = await acc.get(
           `/item-category/list.do?fields=id,name&sp.page=${page}&sp.pageSize=100`
         );
         const rows = (res.d ?? []) as Array<{ id: number; name: string }>;
@@ -240,7 +307,7 @@ Deno.serve(async (req) => {
 
       return jsonResponse(200, {
         success: true,
-        dbName: db.dbName,
+        dbName: acc.dbName,
         totalCategories: allCategories.length,
       });
     }
@@ -281,10 +348,7 @@ Deno.serve(async (req) => {
 
       let page = 1;
       while (page <= 30) {
-        const res = await accurateGet(
-          db.host,
-          token,
-          db.session,
+        const res = await acc.get(
           `/item/list.do?fields=id,no,name,itemType,suspended,itemCategory,unit1,avgCost,cost&filter.suspended=false&filter.itemType=INVENTORY&sp.page=${page}&sp.pageSize=100`
         );
         const rows = (res.d ?? []) as typeof activeItems;
@@ -299,10 +363,7 @@ Deno.serve(async (req) => {
       const invoicePriceByItemId = new Map<number, { price: number; invoiceNo: string; transDate: string; vendor: string }>();
       if (hppSource === 'INVOICE') {
         const cutoffFormatted = formatAccurateDate(cutoffIso);
-        const invList = await accurateGet(
-          db.host,
-          token,
-          db.session,
+        const invList = await acc.get(
           `/purchase-invoice/list.do?fields=id,number,transDate,vendor&filter.transDate.op=GREATER_EQUAL_THAN&filter.transDate.val=${encodeURIComponent(cutoffFormatted)}&sp.sort=transDate|desc&sp.page=1&sp.pageSize=30`
         );
         const invoices = (invList.d ?? []) as Array<{ id: number; number: string; transDate: string; vendor?: { name?: string } }>;
@@ -312,7 +373,7 @@ Deno.serve(async (req) => {
           const batch = invoices.slice(i, i + 4);
           const details = await Promise.all(
             batch.map((inv) =>
-              accurateGet(db.host, token, db.session, `/purchase-invoice/detail.do?id=${inv.id}`).catch(() => null)
+              acc.get(`/purchase-invoice/detail.do?id=${inv.id}`).catch(() => null)
             )
           );
           for (const d of details) {
@@ -391,7 +452,7 @@ Deno.serve(async (req) => {
 
       return jsonResponse(200, {
         success: true,
-        dbName: db.dbName,
+        dbName: acc.dbName,
         totalFetchedActive: activeItems.length,
         skippedByCategory,
         unchangedCount,

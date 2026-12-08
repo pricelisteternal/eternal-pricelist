@@ -432,13 +432,13 @@ export function AdminHppManager({
           </div>
           <ol className="list-decimal space-y-1 pl-5 text-[var(--ink-secondary)]">
             <li>
-              Buka portal <strong>account.accurate.id</strong> → menu <strong>Developer / OAuth App</strong>, buat aplikasi baru untuk mendapatkan <strong>Client ID</strong> &amp; <strong>Client Secret</strong>.
+              Buka <strong>account.accurate.id</strong> → menu <strong>Area Developer → Aplikasi Saya → Tambah Aplikasi Baru</strong> (misal nama: <code>Eternal Pricelist</code>), pilih metode <strong>API Token</strong>, centang scope baca saja: <code>item_view</code>, <code>item_category_view</code>, dan <code>purchase_invoice_view</code>, lalu catat <strong>Signature Secret</strong>.
             </li>
             <li>
-              Berikan izin (<em>scope</em>): <code>item_view</code>, <code>item_category_view</code>, dan <code>purchase_invoice_view</code>, lalu lakukan OAuth login sekali untuk memperoleh <strong>Refresh Token</strong>.
+              Di Accurate Online database Anda, buka <strong>Accurate Store → Aplikasi Saya → + Install Aplikasi</strong>, pasang aplikasi <code>Eternal Pricelist</code>, lalu pindah ke tab <strong>API Token → Buat API Token</strong> untuk mendapat <strong>API Token</strong>.
             </li>
             <li>
-              Simpan rahasia hanya di <strong>Supabase Dashboard → Edge Functions → Secrets</strong> (<code>ACCURATE_CLIENT_ID</code>, <code>ACCURATE_CLIENT_SECRET</code>, <code>ACCURATE_REFRESH_TOKEN</code>) — tidak pernah masuk ke GitHub atau browser.
+              Simpan hanya di <strong>Supabase Dashboard → Edge Functions → Secrets</strong> (<code>ACCURATE_API_TOKEN</code> dan <code>ACCURATE_SIGNATURE_SECRET</code>) — tidak pernah masuk ke GitHub atau browser.
             </li>
             <li>
               Pastikan kategori Accurate sudah dipetakan di menu <strong>Master Produk → Mapping Kategori</strong> agar barang non-jual (aset/biaya) terfilter otomatis.

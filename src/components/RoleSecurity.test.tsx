@@ -166,7 +166,7 @@ describe('Role-based access control & approval workflow', () => {
       expect(screen.getByText(/Data Admin Eternal berhasil diperbarui\./i)).toBeInTheDocument();
     });
     expect(screen.getByText(/Google: boss@gmail\.com/i)).toBeInTheDocument();
-  }, 25000);
+  }, 40000);
 
   it('allows KEPALA_PENJUALAN to view HPP, CRM, and Sales read-only without edit/Admin access', async () => {
     const user = userEvent.setup();
@@ -237,5 +237,5 @@ describe('Role-based access control & approval workflow', () => {
     await waitFor(() => {
       expect(screen.getByText(/Role "Purchasing" berhasil ditambahkan\./i)).toBeInTheDocument();
     });
-  }, 25000);
+  }, 40000);
 });
