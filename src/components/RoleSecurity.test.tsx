@@ -49,7 +49,9 @@ describe('Role-based access control & approval workflow', () => {
     expect(screen.queryByText(/Setting Margin/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/CRM:/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Contoh Standing Pouch/i)).not.toBeInTheDocument();
-    expect(screen.getByText('Rp 551')).toBeInTheDocument();
+    expect(
+      screen.getAllByText('Rp 555').some((el) => el.getAttribute('data-label') === '1.000 Pcs')
+    ).toBe(true);
   });
 
   it('restricts CRM user to CRM prices only and hides HPP', async () => {
@@ -66,8 +68,11 @@ describe('Role-based access control & approval workflow', () => {
     });
 
     expect(screen.queryByText(/HPP Beli/i)).not.toBeInTheDocument();
-    expect(screen.queryByText('Rp 551')).not.toBeInTheDocument();
-    expect(screen.getByText('Rp 545')).toBeInTheDocument();
+    const cupRow = screen.getByText(/Contoh Cup 10 oz Oval/i).closest('tr');
+    const cup1000Cell = Array.from(cupRow?.querySelectorAll('td') ?? []).find(
+      (td) => td.getAttribute('data-label') === '1.000 Pcs'
+    );
+    expect(cup1000Cell?.textContent?.trim()).toBe('Rp 550');
   });
 
   it('allows ADMINISTRATOR to inspect HPP and approve HPP change requests', async () => {

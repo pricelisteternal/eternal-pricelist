@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   calculateTierPrices,
+  ceilRupiah,
+  ceilToMultiple5,
   formatRupiah,
   formatUnitCost,
   formatWhatsAppQuote,
@@ -11,16 +13,23 @@ import {
 import type { PricelistProduct } from '../types/pricing';
 
 describe('pricing utilities', () => {
-  it('rounds prices to nearest integer without decimals', () => {
+  it('rounds HPP up to Rp 1 (ceilRupiah) and sell prices up to multiple of 5 (ceilToMultiple5)', () => {
     expect(roundRupiah(550.8)).toBe(551);
     expect(roundRupiah(545.4)).toBe(545);
+    expect(ceilRupiah(421.75)).toBe(422);
+    expect(ceilRupiah(349.21)).toBe(350);
+    expect(ceilRupiah(420)).toBe(420);
+    expect(ceilToMultiple5(668.4)).toBe(670);
+    expect(ceilToMultiple5(661.2)).toBe(665);
+    expect(ceilToMultiple5(540)).toBe(540);
+    expect(ceilToMultiple5(500 * 1.02)).toBe(510);
     expect(formatRupiah(550.8)).toBe('Rp 551');
     expect(formatRupiah(null)).toBe('—');
     expect(formatUnitCost(349.21)).toBe('Rp 349,21');
     expect(formatUnitCost(350)).toBe('Rp 350');
   });
 
-  it('computes HPP Efektif, Harga Dasar, CRM (+1%), and Sales (+2%) accurately', () => {
+  it('computes HPP Efektif, Harga Dasar, CRM (+1%), and Sales (+2%) rounded up to multiple of 5', () => {
     // Contoh nyata 10 oz Oval 8 gr BSM: HPP Beli 290 + Ongkir 40 = 330; Margin 1.000 Pcs = 210 -> 540
     const res = calculateTierPrices({
       hppBeli: 290,
@@ -31,8 +40,8 @@ describe('pricing utilities', () => {
 
     expect(res.hppEfektif).toBe(330);
     expect(res.hargaDasar).toBe(540);
-    expect(res.hargaCrm).toBe(545); // ROUND(540 * 1.01) = 545
-    expect(res.hargaSales).toBe(551); // ROUND(540 * 1.02) = 551
+    expect(res.hargaCrm).toBe(550); // 540 * 1.01 = 545.4 -> CEIL ke kelipatan 5 = 550
+    expect(res.hargaSales).toBe(555); // 540 * 1.02 = 550.8 -> CEIL ke kelipatan 5 = 555
   });
 
   it('applies penyesuaianPasarRp on top of HPP Beli + Ongkir without modifying HPP Beli', () => {
@@ -46,8 +55,8 @@ describe('pricing utilities', () => {
 
     expect(res.hppEfektif).toBe(355);
     expect(res.hargaDasar).toBe(565);
-    expect(res.hargaCrm).toBe(571);
-    expect(res.hargaSales).toBe(576);
+    expect(res.hargaCrm).toBe(575); // 565 * 1.01 = 570.65 -> 575
+    expect(res.hargaSales).toBe(580); // 565 * 1.02 = 576.3 -> 580
   });
 
   it('returns null sell prices when margin is null or hppBeli is 0', () => {

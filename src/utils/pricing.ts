@@ -7,11 +7,30 @@ import type {
 } from '../types/pricing';
 
 /**
- * Pembulatan bulat tanpa koma sesuai standar Eternal (ROUND(..., 0)).
+ * Pembulatan bulat terdekat (ROUND(..., 0)).
  */
 export function roundRupiah(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.round(value);
+}
+
+/**
+ * Pembulatan ke atas ke Rp 1 bulat tanpa koma (contoh: 421,75 -> 422; 349,21 -> 350).
+ * Menghilangkan noise floating-point terlebih dahulu agar bilangan bulat persis tidak melompat.
+ */
+export function ceilRupiah(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const clean = Math.round(value * 1e4) / 1e4;
+  return Math.ceil(clean);
+}
+
+/**
+ * Pembulatan harga jual ke atas ke kelipatan Rp 5 (contoh: 661,2 -> 665; 668,4 -> 670).
+ */
+export function ceilToMultiple5(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const clean = Math.round(value * 1e4) / 1e4;
+  return Math.ceil(clean / 5) * 5;
 }
 
 /**
@@ -69,9 +88,9 @@ export function calculateTierPrices(params: {
   const dasarRaw = hppEfektif + params.marginRp;
   return {
     hppEfektif,
-    hargaDasar: roundRupiah(dasarRaw),
-    hargaCrm: roundRupiah(dasarRaw * (1 + params.markups.CRM / 100)),
-    hargaSales: roundRupiah(dasarRaw * (1 + params.markups.SALES / 100)),
+    hargaDasar: ceilToMultiple5(dasarRaw),
+    hargaCrm: ceilToMultiple5(dasarRaw * (1 + params.markups.CRM / 100)),
+    hargaSales: ceilToMultiple5(dasarRaw * (1 + params.markups.SALES / 100)),
   };
 }
 
@@ -207,7 +226,7 @@ export function parseAccuratePurchaseRows(
     const supplierRaw = pick('SUPPLIER', 'NAMASUPPLIER', 'VENDOR', 'PEMASOK');
 
     const parsedHpp = parseNumericCell(hargaRaw);
-    const hppBaru = parsedHpp === null ? 0 : parsedHpp;
+    const hppBaru = parsedHpp === null ? 0 : ceilRupiah(parsedHpp);
     if (!options.allowZeroHpp && (parsedHpp === null || hppBaru <= 0)) return;
     if (hppBaru < 0) return;
 

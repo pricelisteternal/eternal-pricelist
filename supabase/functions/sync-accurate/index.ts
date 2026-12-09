@@ -112,6 +112,12 @@ function roundHpp2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+function ceilHpp1(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const clean = Math.round(value * 1e4) / 1e4;
+  return Math.ceil(clean);
+}
+
 function formatRpLabel(value: number): string {
   const r = roundHpp2(value);
   return `Rp ${r.toLocaleString('id-ID', {
@@ -650,7 +656,7 @@ Deno.serve(async (req) => {
 
       const pendingKeys = new Set(
         (pendingReqs ?? []).map(
-          (r) => `${r.product_id}|${r.invoice_no ?? ''}|${roundHpp2(Number(r.hpp_baru))}`
+          (r) => `${r.product_id}|${r.invoice_no ?? ''}|${ceilHpp1(Number(r.hpp_baru))}`
         )
       );
 
@@ -676,14 +682,18 @@ Deno.serve(async (req) => {
         const existing = prodByAccId.get(item.id) ?? prodByKode.get(item.no.trim().toUpperCase());
         const conv = Number(existing?.konversi_satuan ?? 1) || 1;
         const baseUnitLabel = String(item.unit1?.name ?? 'Pcs').trim();
-        const avgUnitHpp = roundHpp2(Number(item.avgCost ?? item.cost ?? 0) / conv);
-        const currentHpp = roundHpp2(Number(existing?.hpp_beli ?? 0));
+        const avgUnitHpp = ceilHpp1(Number(item.avgCost ?? item.cost ?? 0) / conv);
+        const currentHpp = ceilHpp1(Number(existing?.hpp_beli ?? 0));
 
-        // Convert invoice candidates to per-Pcs & deduplicate per (vendor, rounded unitHpp), keeping newest invoice
-        const rawConverted = (invoicesByItemId.get(item.id) ?? []).map((inv) => ({
-          ...inv,
-          unitHpp: roundHpp2(inv.price / conv),
-        }));
+        // Convert invoice candidates to per-Pcs & CEIL Rp 1, deduplicate per (vendor, rounded unitHpp), keeping newest invoice
+        const rawConverted = (invoicesByItemId.get(item.id) ?? []).map((inv) => {
+          const exactPerUnit = inv.price / conv;
+          return {
+            ...inv,
+            exactUnitHpp: roundHpp2(exactPerUnit),
+            unitHpp: ceilHpp1(exactPerUnit),
+          };
+        });
         rawConverted.sort((a, b) => {
           const dCmp = (b.transDateIso ?? '').localeCompare(a.transDateIso ?? '');
           if (dCmp !== 0) return dCmp;
@@ -705,10 +715,14 @@ Deno.serve(async (req) => {
         );
 
         const buildInvoiceNote = (inv: (typeof rawInvoices)[number], isSuspect: boolean): string => {
+          const ceilSuffix =
+            inv.exactUnitHpp !== inv.unitHpp
+              ? `${formatRpLabel(inv.exactUnitHpp)} → bulat ${formatRpLabel(inv.unitHpp)}/${baseUnitLabel}`
+              : `${formatRpLabel(inv.unitHpp)}/${baseUnitLabel}`;
           const baseDesc =
             inv.lineRatio > 1
-              ? `Faktur ${inv.qty} ${inv.unitName} (${formatRpLabel(inv.rawLinePrice)} ÷ ${inv.lineRatio}) → ${formatRpLabel(inv.unitHpp)}/${baseUnitLabel}`
-              : `Faktur ${inv.qty} ${inv.unitName} @ ${formatRpLabel(inv.unitHpp)}/${baseUnitLabel}`;
+              ? `Faktur ${inv.qty} ${inv.unitName} (${formatRpLabel(inv.rawLinePrice)} ÷ ${inv.lineRatio}) → ${ceilSuffix}`
+              : `Faktur ${inv.qty} ${inv.unitName} @ ${ceilSuffix}`;
           if (isSuspect) {
             const refCost = avgUnitHpp >= 50 ? avgUnitHpp : minInvoicePrice;
             return `[CEK SATUAN: ${formatRpLabel(inv.unitHpp)} jauh di atas acuan ${formatRpLabel(refCost)}] • ${baseDesc}`;
@@ -829,10 +843,10 @@ Deno.serve(async (req) => {
           const validChanges = candidateProposals.filter(
             (cp) =>
               cp.hpp_baru > 0 &&
-              Math.abs(cp.hpp_baru - currentHpp) >= 0.01 &&
-              !pendingKeys.has(`${existing.id}|${cp.invoice_no ?? ''}|${roundHpp2(cp.hpp_baru)}`)
+              Math.abs(cp.hpp_baru - currentHpp) >= 1 &&
+              !pendingKeys.has(`${existing.id}|${cp.invoice_no ?? ''}|${ceilHpp1(cp.hpp_baru)}`)
           );
-          if (validChanges.length > 0 && Math.abs(recommendedMaxHpp - currentHpp) >= 0.01) {
+          if (validChanges.length > 0 && Math.abs(recommendedMaxHpp - currentHpp) >= 1) {
             for (const cp of validChanges) {
               hppChanges.push({
                 product_id: existing.id,
