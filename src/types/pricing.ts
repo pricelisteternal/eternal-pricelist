@@ -113,6 +113,8 @@ export interface AccurateSecretStatus {
 
 export interface AccurateSyncPreview {
   dbName: string;
+  hppSource: 'HIGHEST' | 'INVOICE' | 'AVG_COST';
+  cutoffDate: string;
   totalFetchedActive: number;
   skippedByCategory: number;
   unchangedCount: number;
@@ -127,13 +129,15 @@ export interface AccurateSyncPreview {
     hpp_source: string;
   }>;
   hppChanges: Array<{
-    product_id: string;
+    product_id: string | null;
     kode_barang: string;
     nama_produk: string;
     hpp_lama: number;
     hpp_baru: number;
     invoice_no: string | null;
+    invoice_date: string | null;
     supplier_name: string | null;
+    notes?: string | null;
   }>;
   deactivatedItems: Array<{
     id: string;

@@ -118,7 +118,7 @@ function createInitialDemoStore(): DemoStore {
   const categories: Category[] = [
     { id: 'cat-cup', name: 'CUP', default_ongkir_rp: 40, sort_order: 1 },
     { id: 'cat-lid', name: 'LID', default_ongkir_rp: 40, sort_order: 2 },
-    { id: 'cat-paper', name: 'PAPPER RICE', default_ongkir_rp: 75, sort_order: 3 },
+    { id: 'cat-paper', name: 'PAPPER RICE / WRAP', default_ongkir_rp: 75, sort_order: 3 },
     { id: 'cat-pack', name: 'PACKAGING', default_ongkir_rp: 75, sort_order: 4 },
   ];
 
@@ -269,7 +269,7 @@ function createInitialDemoStore(): DemoStore {
   const accurateMappings: AccurateCategoryMapping[] = [
     { accurate_category_name: 'GELAS CUP', accurate_category_id: 1, target_category_id: 'cat-cup', action: 'MAP', item_count: 2 },
     { accurate_category_name: 'TUTUP LID', accurate_category_id: 2, target_category_id: 'cat-lid', action: 'MAP', item_count: 1 },
-    { accurate_category_name: 'BIAYA / ASET KANTOR', accurate_category_id: 3, target_category_id: null, action: 'SKIP', item_count: 14 },
+    { accurate_category_name: 'PAPPER RICE / WRAP', accurate_category_id: 3, target_category_id: 'cat-paper', action: 'MAP', item_count: 1 },
   ];
 
   const profiles: Profile[] = [
@@ -746,6 +746,40 @@ export async function decideHppChangeRequest(
   if (error) throw new Error(error.message);
 }
 
+export async function approveAllHighestHppRequests(): Promise<number> {
+  if (!isSupabaseConfigured || !supabase) {
+    const pendingByProd = new Map<string, HppChangeRequest[]>();
+    for (const r of demoStore.requests) {
+      if (r.status !== 'PENDING') continue;
+      const list = pendingByProd.get(r.product_id) ?? [];
+      list.push(r);
+      pendingByProd.set(r.product_id, list);
+    }
+    let count = 0;
+    const nowIso = new Date().toISOString();
+    for (const [productId, list] of pendingByProd.entries()) {
+      list.sort((a, b) => b.hpp_baru - a.hpp_baru);
+      const winner = list[0];
+      winner.status = 'APPROVED';
+      winner.reviewed_at = nowIso;
+      winner.notes = `${winner.notes ? `${winner.notes} • ` : ''}Disetujui (HPP Tertinggi)`;
+      const prod = demoStore.products.find((p) => p.id === productId);
+      if (prod) prod.hpp_beli = winner.hpp_baru;
+      for (let i = 1; i < list.length; i += 1) {
+        list[i].status = 'REJECTED';
+        list[i].reviewed_at = nowIso;
+        list[i].notes = `${list[i].notes ? `${list[i].notes} • ` : ''}Ditutup otomatis: dipilih harga tertinggi`;
+      }
+      count += 1;
+    }
+    return count;
+  }
+
+  const { data, error } = await supabase.rpc('approve_all_highest_hpp');
+  if (error) throw new Error(error.message);
+  return Number((data as { approved_products?: number } | null)?.approved_products ?? 0);
+}
+
 export async function saveProductDetails(params: {
   id?: string;
   kode_barang: string;
@@ -1138,7 +1172,7 @@ export async function syncAccurateCategories(): Promise<{ dbName: string; totalC
 }
 
 export async function previewAccurateSync(params: {
-  hppSource: 'INVOICE' | 'AVG_COST';
+  hppSource: 'HIGHEST' | 'INVOICE' | 'AVG_COST';
   cutoffDate: string;
 }): Promise<AccurateSyncPreview> {
   if (!isSupabaseConfigured || !supabase) {

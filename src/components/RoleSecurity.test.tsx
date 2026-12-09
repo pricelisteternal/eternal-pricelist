@@ -93,6 +93,8 @@ describe('Role-based access control & approval workflow', () => {
       },
       { timeout: 5000 }
     );
+    expect(screen.getByText(/^Tertinggi$/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ACC Semua Tertinggi/i })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Setujui' }));
     await user.click(screen.getByRole('button', { name: /Ya, Setujui & Terapkan/i }));

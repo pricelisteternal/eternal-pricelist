@@ -1,7 +1,10 @@
 import { useId, useMemo, useState } from 'react';
-import { CheckCircle2, Clock, RefreshCw, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, RefreshCw, TrendingUp, XCircle } from 'lucide-react';
 import type { HppChangeRequest, HppRequestStatus } from '../types/pricing';
-import { decideHppChangeRequest } from '../services/pricelistService';
+import {
+  approveAllHighestHppRequests,
+  decideHppChangeRequest,
+} from '../services/pricelistService';
 import { formatNumber, formatRupiah } from '../utils/pricing';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -24,15 +27,44 @@ export function AdminApprovalQueue({
     decision: 'APPROVE' | 'REJECT';
   } | null>(null);
   const [decisionNotes, setDecisionNotes] = useState('');
+  const [confirmBatchOpen, setConfirmBatchOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const notesId = useId();
   const tableCaptionId = useId();
 
+  const { maxPendingByProduct, highestIdByProduct, pendingProductCount } = useMemo(() => {
+    const maxMap = new Map<string, number>();
+    const winnerIdMap = new Map<string, string>();
+    for (const r of requests) {
+      if (r.status !== 'PENDING') continue;
+      const prevMax = maxMap.get(r.product_id) ?? -1;
+      if (r.hpp_baru > prevMax) {
+        maxMap.set(r.product_id, r.hpp_baru);
+        winnerIdMap.set(r.product_id, r.id);
+      }
+    }
+    return {
+      maxPendingByProduct: maxMap,
+      highestIdByProduct: winnerIdMap,
+      pendingProductCount: maxMap.size,
+    };
+  }, [requests]);
+
   const filtered = useMemo(() => {
-    if (statusFilter === 'ALL') return requests;
-    return requests.filter((r) => r.status === statusFilter);
+    const list =
+      statusFilter === 'ALL' ? [...requests] : requests.filter((r) => r.status === statusFilter);
+    if (statusFilter === 'PENDING') {
+      list.sort((a, b) => {
+        const nameCmp = (a.nama_produk ?? a.product_id).localeCompare(
+          b.nama_produk ?? b.product_id
+        );
+        if (nameCmp !== 0) return nameCmp;
+        return b.hpp_baru - a.hpp_baru;
+      });
+    }
+    return list;
   }, [requests, statusFilter]);
 
   const pendingCount = useMemo(
@@ -77,15 +109,29 @@ export function AdminApprovalQueue({
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => void onRefresh()}
-          className="inline-flex min-h-9 items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 text-[var(--ink-muted)] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          Muat Ulang
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {pendingProductCount > 0 && (
+            <button
+              type="button"
+              disabled={loading || busy}
+              onClick={() => setConfirmBatchOpen(true)}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-[var(--brand-700)] px-4 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[var(--brand-600)] disabled:opacity-50"
+            >
+              <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
+              ACC Semua Tertinggi ({pendingProductCount} Produk)
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void onRefresh()}
+            className="inline-flex min-h-9 items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-[var(--ink-muted)] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            Muat Ulang
+          </button>
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter status approval">
@@ -197,7 +243,22 @@ export function AdminApprovalQueue({
                       {formatRupiah(req.hpp_lama)}
                     </td>
                     <td data-label="HPP Baru" className="font-bold text-[var(--ink-primary)]">
-                      {formatRupiah(req.hpp_baru)}
+                      <div className="flex flex-col items-end gap-0.5">
+                        <span>{formatRupiah(req.hpp_baru)}</span>
+                        {req.status === 'PENDING' && highestIdByProduct.get(req.product_id) === req.id && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--brand-50)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand-700)]">
+                            <TrendingUp className="h-2.5 w-2.5" aria-hidden="true" />
+                            Tertinggi
+                          </span>
+                        )}
+                        {req.status === 'PENDING' &&
+                          highestIdByProduct.get(req.product_id) !== req.id &&
+                          (maxPendingByProduct.get(req.product_id) ?? 0) > req.hpp_baru && (
+                            <span className="text-[10px] font-medium text-[var(--ink-muted)]">
+                              Di bawah tertinggi
+                            </span>
+                          )}
+                      </div>
                     </td>
                     <td data-label="Selisih">
                       <span
@@ -307,6 +368,31 @@ export function AdminApprovalQueue({
           />
         </div>
       </ConfirmDialog>
+
+      <ConfirmDialog
+        open={confirmBatchOpen}
+        title={`ACC HPP Tertinggi (${pendingProductCount} Produk)?`}
+        description="Sistem akan memilih harga tertinggi per produk (antar supplier faktur & avgCost), langsung memperbarui Master HPP, dan otomatis menutup opsi harga yang lebih rendah pada produk yang sama."
+        confirmLabel="Ya, ACC Semua Tertinggi"
+        tone="primary"
+        busy={busy}
+        onCancel={() => setConfirmBatchOpen(false)}
+        onConfirm={() => {
+          void (async () => {
+            setBusy(true);
+            setErrorMsg(null);
+            try {
+              const count = await approveAllHighestHppRequests();
+              setConfirmBatchOpen(false);
+              await onDecided(`${count} produk disetujui memakai HPP tertinggi.`);
+            } catch (err) {
+              setErrorMsg(err instanceof Error ? err.message : 'Gagal menyetujui batch HPP.');
+            } finally {
+              setBusy(false);
+            }
+          })();
+        }}
+      />
     </section>
   );
 }

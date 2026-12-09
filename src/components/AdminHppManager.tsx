@@ -72,8 +72,8 @@ export function AdminHppManager({
 
   // Accurate Online API sync state (secrets stored strictly in Supabase Edge Secrets)
   const [accStatus, setAccStatus] = useState<AccurateSecretStatus | null>(null);
-  const [accSource, setAccSource] = useState<'INVOICE' | 'AVG_COST'>('INVOICE');
-  const [accCutoffDate, setAccCutoffDate] = useState('2025-01-01');
+  const [accSource, setAccSource] = useState<'HIGHEST' | 'INVOICE' | 'AVG_COST'>('HIGHEST');
+  const [accCutoffDate, setAccCutoffDate] = useState('2026-09-01');
   const [accPreview, setAccPreview] = useState<AccurateSyncPreview | null>(null);
   const [showApiGuide, setShowApiGuide] = useState(false);
   const [accBusy, setAccBusy] = useState(false);
@@ -481,15 +481,18 @@ export function AdminHppManager({
               <select
                 id="acc-source"
                 value={accSource}
-                onChange={(e) => setAccSource(e.target.value as 'INVOICE' | 'AVG_COST')}
+                onChange={(e) =>
+                  setAccSource(e.target.value as 'HIGHEST' | 'INVOICE' | 'AVG_COST')
+                }
                 className="min-h-9 rounded-xl border border-[var(--border-strong)] bg-white px-3 py-1 text-xs font-semibold"
               >
+                <option value="HIGHEST">Tertinggi (Max: Faktur vs avgCost)</option>
                 <option value="INVOICE">Faktur Pembelian Terbaru</option>
                 <option value="AVG_COST">HPP Rata-Rata (avgCost)</option>
               </select>
             </div>
 
-            {accSource === 'INVOICE' && (
+            {accSource !== 'AVG_COST' && (
               <div>
                 <label htmlFor="acc-cutoff" className="mb-1 block text-[11px] font-semibold text-[var(--ink-muted)]">
                   Batas Faktur Mulai
@@ -519,9 +522,9 @@ export function AdminHppManager({
           <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-bold text-[var(--ink-primary)]">
-                Hasil Tarikan {accPreview.dbName}: {accPreview.newProducts.length} produk baru •{' '}
-                {accPreview.hppChanges.length} perubahan HPP • {accPreview.deactivatedItems.length}{' '}
-                barang disuspend ({accPreview.skippedByCategory} di-skip kategori)
+                Hasil Tarikan {accPreview.dbName}: {accPreview.newProducts.length} barang aktif baru •{' '}
+                {accPreview.hppChanges.length} kandidat HPP (faktur/avgCost) siap dicek di Approval Harga •{' '}
+                {accPreview.deactivatedItems.length} disuspend ({accPreview.skippedByCategory} di-skip kategori)
               </p>
               <button
                 type="button"
@@ -529,7 +532,7 @@ export function AdminHppManager({
                 onClick={() => void handleApplyAccurateApi()}
                 className="min-h-9 rounded-full bg-[var(--brand-700)] px-4 py-1.5 text-xs font-bold text-white hover:bg-[var(--brand-600)]"
               >
-                Terapkan &amp; Kirim ke Approval
+                Kirim ke Master &amp; Approval Harga
               </button>
             </div>
           </div>
