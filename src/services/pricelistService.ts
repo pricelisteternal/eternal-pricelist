@@ -684,38 +684,59 @@ export async function fetchHppChangeRequests(): Promise<HppChangeRequest[]> {
     return [...demoStore.requests];
   }
 
-  const { data, error } = await supabase
+  const selectCols =
+    'id, product_id, source, invoice_no, invoice_date, supplier_name, hpp_lama, hpp_baru, status, notes, created_at, reviewed_at, products(kode_barang, nama_produk, categories(name))';
+
+  // Ambil seluruh pengajuan PENDING tanpa batas 200 baris (paginasi 1000/halaman)
+  const pendingRows: Array<Record<string, unknown>> = [];
+  let offset = 0;
+  while (offset < 10000) {
+    const { data, error } = await supabase
+      .from('hpp_change_requests')
+      .select(selectCols)
+      .eq('status', 'PENDING')
+      .order('created_at', { ascending: false })
+      .range(offset, offset + 999);
+    if (error) throw new Error(error.message);
+    const chunk = (data ?? []) as Array<Record<string, unknown>>;
+    pendingRows.push(...chunk);
+    if (chunk.length < 1000) break;
+    offset += 1000;
+  }
+
+  // Ambil 250 riwayat non-PENDING terbaru untuk tab Disetujui / Ditolak / Semua
+  const { data: historyData, error: histErr } = await supabase
     .from('hpp_change_requests')
-    .select(
-      'id, product_id, source, invoice_no, invoice_date, supplier_name, hpp_lama, hpp_baru, status, notes, created_at, reviewed_at, products(kode_barang, nama_produk, categories(name))'
-    )
+    .select(selectCols)
+    .neq('status', 'PENDING')
     .order('created_at', { ascending: false })
-    .range(0, 199);
+    .range(0, 249);
+  if (histErr) throw new Error(histErr.message);
 
-  if (error) throw new Error(error.message);
+  const combined = [...pendingRows, ...((historyData ?? []) as Array<Record<string, unknown>>)];
 
-  return (data ?? []).map((row) => {
+  return combined.map((row) => {
     const prod = (
       row as unknown as {
         products?: { kode_barang: string; nama_produk: string; categories?: { name: string } | null } | null;
       }
     ).products;
     return {
-      id: row.id,
-      product_id: row.product_id,
+      id: String(row.id),
+      product_id: String(row.product_id),
       kode_barang: prod?.kode_barang,
       nama_produk: prod?.nama_produk,
       category_name: prod?.categories?.name,
       source: row.source as HppChangeSource,
-      invoice_no: row.invoice_no,
-      invoice_date: row.invoice_date,
-      supplier_name: row.supplier_name,
+      invoice_no: (row.invoice_no as string | null) ?? null,
+      invoice_date: (row.invoice_date as string | null) ?? null,
+      supplier_name: (row.supplier_name as string | null) ?? null,
       hpp_lama: Number(row.hpp_lama),
       hpp_baru: Number(row.hpp_baru),
       status: row.status as HppChangeRequest['status'],
-      notes: row.notes,
-      created_at: row.created_at,
-      reviewed_at: row.reviewed_at,
+      notes: (row.notes as string | null) ?? null,
+      created_at: String(row.created_at),
+      reviewed_at: (row.reviewed_at as string | null) ?? null,
     };
   });
 }

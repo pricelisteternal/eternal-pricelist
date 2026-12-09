@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react';
-import { CheckCircle2, Clock, RefreshCw, TrendingUp, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, RefreshCw, Search, TrendingUp, XCircle } from 'lucide-react';
 import type { HppChangeRequest, HppRequestStatus } from '../types/pricing';
 import {
   approveAllHighestHppRequests,
@@ -26,6 +26,8 @@ export function AdminApprovalQueue({
   onDecided,
 }: AdminApprovalQueueProps) {
   const [statusFilter, setStatusFilter] = useState<'ALL' | HppRequestStatus>('PENDING');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [onlyAnomaly, setOnlyAnomaly] = useState(false);
   const [pendingAction, setPendingAction] = useState<{
     req: HppChangeRequest;
     decision: 'APPROVE' | 'REJECT';
@@ -64,8 +66,16 @@ export function AdminApprovalQueue({
   }, [requests]);
 
   const filtered = useMemo(() => {
-    const list =
-      statusFilter === 'ALL' ? [...requests] : requests.filter((r) => r.status === statusFilter);
+    const q = searchQuery.trim().toLowerCase();
+    const list = requests.filter((r) => {
+      if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
+      if (onlyAnomaly && !isUnitAnomalyNote(r.notes)) return false;
+      if (q) {
+        const hay = `${r.kode_barang ?? ''} ${r.nama_produk ?? ''} ${r.category_name ?? ''} ${r.invoice_no ?? ''} ${r.supplier_name ?? ''} ${r.notes ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
     if (statusFilter === 'PENDING') {
       list.sort((a, b) => {
         const nameCmp = (a.nama_produk ?? a.product_id).localeCompare(
@@ -76,10 +86,15 @@ export function AdminApprovalQueue({
       });
     }
     return list;
-  }, [requests, statusFilter]);
+  }, [requests, statusFilter, onlyAnomaly, searchQuery]);
 
   const pendingCount = useMemo(
     () => requests.filter((r) => r.status === 'PENDING').length,
+    [requests]
+  );
+
+  const pendingAnomalyCount = useMemo(
+    () => requests.filter((r) => r.status === 'PENDING' && isUnitAnomalyNote(r.notes)).length,
     [requests]
   );
 
@@ -145,28 +160,59 @@ export function AdminApprovalQueue({
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter status approval">
-        {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as const).map((st) => (
-          <button
-            key={st}
-            type="button"
-            aria-pressed={statusFilter === st}
-            onClick={() => setStatusFilter(st)}
-            className={`min-h-8 rounded-full px-3.5 py-1 text-xs font-medium transition ${
-              statusFilter === st
-                ? 'bg-[var(--ink-primary)] text-white'
-                : 'border border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
-            }`}
-          >
-            {st === 'PENDING'
-              ? `Menunggu ACC (${pendingCount})`
-              : st === 'APPROVED'
-                ? 'Disetujui'
-                : st === 'REJECTED'
-                  ? 'Ditolak'
-                  : 'Semua Riwayat'}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter status approval">
+          {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as const).map((st) => (
+            <button
+              key={st}
+              type="button"
+              aria-pressed={statusFilter === st}
+              onClick={() => setStatusFilter(st)}
+              className={`min-h-8 rounded-full px-3.5 py-1 text-xs font-medium transition ${
+                statusFilter === st
+                  ? 'bg-[var(--ink-primary)] text-white'
+                  : 'border border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+              }`}
+            >
+              {st === 'PENDING'
+                ? `Menunggu ACC (${pendingCount})`
+                : st === 'APPROVED'
+                  ? 'Disetujui'
+                  : st === 'REJECTED'
+                    ? 'Ditolak'
+                    : 'Semua Riwayat'}
+            </button>
+          ))}
+          {pendingAnomalyCount > 0 && (
+            <button
+              type="button"
+              aria-pressed={onlyAnomaly}
+              onClick={() => setOnlyAnomaly((v) => !v)}
+              className={`min-h-8 rounded-full px-3.5 py-1 text-xs font-bold transition ${
+                onlyAnomaly
+                  ? 'bg-amber-600 text-white'
+                  : 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+              }`}
+            >
+              Perlu Cek Satuan ({pendingAnomalyCount})
+            </button>
+          )}
+        </div>
+
+        <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari kode, produk, faktur..."
+            aria-label="Cari pengajuan HPP"
+            className="min-h-9 w-full rounded-full border border-[var(--border-subtle)] bg-white pl-8 pr-3 text-xs focus:border-[var(--brand-600)] focus:outline-none"
+          />
+        </div>
       </div>
 
       {errorMsg && (
