@@ -28,6 +28,18 @@ export function formatNumber(value: number | null | undefined): string {
 }
 
 /**
+ * Format HPP per Pcs dengan hingga 2 desimal bila ada pecahan (contoh: Rp 349,21).
+ */
+export function formatUnitCost(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  const rounded2 = Math.round(value * 100) / 100;
+  return `Rp ${rounded2.toLocaleString('id-ID', {
+    minimumFractionDigits: Number.isInteger(rounded2) ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+/**
  * Menghitung harga per tier dari komponen HPP Beli + Ongkir + Margin Rp + % Channel.
  * Jika hppBeli <= 0 atau marginRp === null (belum diatur), harga dikembalikan null
  * agar tidak ada harga jual salah yang bocor ke tim penjualan.

@@ -25,7 +25,7 @@ import {
   submitHppChangeRequests,
   upsertMasterProducts,
 } from '../services/pricelistService';
-import { formatNumber, formatRupiah, parseAccuratePurchaseRows } from '../utils/pricing';
+import { formatNumber, formatRupiah, formatUnitCost, parseAccuratePurchaseRows } from '../utils/pricing';
 
 interface AdminHppManagerProps {
   payload: PricelistPayload;
@@ -521,11 +521,23 @@ export function AdminHppManager({
         {accPreview && (
           <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-bold text-[var(--ink-primary)]">
-                Hasil Tarikan {accPreview.dbName}: {accPreview.newProducts.length} barang aktif baru •{' '}
-                {accPreview.hppChanges.length} kandidat HPP (faktur/avgCost) siap dicek di Approval Harga •{' '}
-                {accPreview.deactivatedItems.length} disuspend ({accPreview.skippedByCategory} di-skip kategori)
-              </p>
+              <div className="space-y-0.5">
+                <p className="font-bold text-[var(--ink-primary)]">
+                  Hasil Tarikan {accPreview.dbName}: {accPreview.newProducts.length} barang aktif baru •{' '}
+                  {accPreview.hppChanges.length} kandidat HPP (faktur/avgCost) siap dicek di Approval Harga •{' '}
+                  {accPreview.deactivatedItems.length} disuspend ({accPreview.skippedByCategory} di-skip kategori)
+                </p>
+                {typeof accPreview.invoicesScannedCount === 'number' && (
+                  <p className="text-[11px] text-[var(--ink-secondary)]">
+                    Faktur pembelian dipindai sejak {accPreview.cutoffDate}: {accPreview.invoicesScannedCount} faktur
+                    {(accPreview.failedInvoiceDetailsCount ?? 0) > 0 && (
+                      <span className="ml-2 font-semibold text-amber-700">
+                        • {accPreview.failedInvoiceDetailsCount} faktur gagal dimuat detailnya
+                      </span>
+                    )}
+                  </p>
+                )}
+              </div>
               <button
                 type="button"
                 disabled={accBusy}
@@ -535,6 +547,57 @@ export function AdminHppManager({
                 Kirim ke Master &amp; Approval Harga
               </button>
             </div>
+
+            {accPreview.hppChanges.length > 0 && (
+              <div className="max-h-64 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-white">
+                <table className="w-full text-left text-[11px] tabular-nums">
+                  <thead className="sticky top-0 bg-[var(--bg-subtle)] text-[10px] font-bold uppercase text-[var(--ink-muted)]">
+                    <tr>
+                      <th className="px-3 py-2">Produk</th>
+                      <th className="px-3 py-2">Faktur / Sumber</th>
+                      <th className="px-3 py-2 text-right">HPP Lama</th>
+                      <th className="px-3 py-2 text-right">HPP Baru (/Pcs)</th>
+                      <th className="px-3 py-2">Keterangan Satuan</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {accPreview.hppChanges.slice(0, 60).map((c, idx) => {
+                      const isSuspect = Boolean(c.notes?.includes('[CEK SATUAN'));
+                      return (
+                        <tr key={`${c.kode_barang}-${c.invoice_no ?? 'x'}-${idx}`} className={isSuspect ? 'bg-amber-50/70' : ''}>
+                          <td className="px-3 py-1.5 font-semibold text-[var(--ink-primary)]">
+                            <span className="font-mono-code mr-1.5 text-[10px] text-[var(--ink-muted)]">{c.kode_barang}</span>
+                            {c.nama_produk}
+                          </td>
+                          <td className="px-3 py-1.5 text-[var(--ink-secondary)]">
+                            {c.invoice_no ?? '-'} {c.supplier_name ? `• ${c.supplier_name}` : ''}
+                          </td>
+                          <td className="px-3 py-1.5 text-right text-[var(--ink-muted)]">
+                            {formatUnitCost(c.hpp_lama)}
+                          </td>
+                          <td className="px-3 py-1.5 text-right font-bold text-[var(--ink-primary)]">
+                            {formatUnitCost(c.hpp_baru)}
+                            {isSuspect && (
+                              <span className="ml-1.5 rounded-full bg-amber-200 px-1.5 py-0.5 text-[9px] font-bold text-amber-950">
+                                Cek Satuan
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-1.5 text-[10px] text-[var(--ink-secondary)]">
+                            {c.notes ?? '-'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {accPreview.hppChanges.length > 60 && (
+                  <p className="border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-[10px] text-[var(--ink-muted)]">
+                    Menampilkan 60 dari {accPreview.hppChanges.length} kandidat HPP. Kirim ke Approval Harga untuk melihat seluruh daftar.
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

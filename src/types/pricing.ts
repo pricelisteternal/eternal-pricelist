@@ -118,6 +118,8 @@ export interface AccurateSyncPreview {
   totalFetchedActive: number;
   skippedByCategory: number;
   unchangedCount: number;
+  invoicesScannedCount?: number;
+  failedInvoiceDetailsCount?: number;
   newProducts: Array<{
     accurate_item_id: number;
     accurate_category_name: string;

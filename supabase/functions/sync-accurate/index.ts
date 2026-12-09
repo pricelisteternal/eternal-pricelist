@@ -75,6 +75,51 @@ async function signAccurateTimestamp(timestamp: string, secret: string): Promise
   return btoa(binary);
 }
 
+async function fetchAccurateWithRetry(
+  doFetch: () => Promise<Response>,
+  context: string
+): Promise<Record<string, unknown>> {
+  const backoffs = [350, 900];
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt <= backoffs.length; attempt++) {
+    try {
+      const res = await doFetch();
+      if (res.status === 429 || res.status >= 500) {
+        if (attempt < backoffs.length) {
+          await new Promise((r) => setTimeout(r, backoffs[attempt]));
+          continue;
+        }
+      }
+      const json = await parseJsonSafe(res, context);
+      if (!res.ok || json.s === false) {
+        const msg = Array.isArray(json?.d) ? json.d.join(', ') : json?.message || 'Accurate API error';
+        throw new Error(msg);
+      }
+      return json;
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+      if (attempt < backoffs.length) {
+        await new Promise((r) => setTimeout(r, backoffs[attempt]));
+        continue;
+      }
+    }
+  }
+  throw lastError ?? new Error(`Accurate request failed (${context})`);
+}
+
+function roundHpp2(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.round(value * 100) / 100;
+}
+
+function formatRpLabel(value: number): string {
+  const r = roundHpp2(value);
+  return `Rp ${r.toLocaleString('id-ID', {
+    minimumFractionDigits: Number.isInteger(r) ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 interface AccurateClient {
   dbName: string;
   get: (pathAndQuery: string) => Promise<Record<string, unknown>>;
@@ -142,21 +187,18 @@ async function connectAccurate(): Promise<AccurateClient> {
     return {
       dbName,
       get: async (pathAndQuery: string) => {
-        const reqTs = new Date().toISOString();
-        const reqSig = await signAccurateTimestamp(reqTs, signatureSecret);
-        const res = await fetch(`${host}/accurate/api${pathAndQuery}`, {
-          headers: {
-            Authorization: `Bearer ${apiToken}`,
-            'X-Api-Timestamp': reqTs,
-            'X-Api-Signature': reqSig,
-          },
-        });
-        const json = await parseJsonSafe(res, pathAndQuery.split('?')[0]);
-        if (!res.ok || json.s === false) {
-          const msg = Array.isArray(json?.d) ? json.d.join(', ') : json?.message || 'Accurate API error';
-          throw new Error(msg);
-        }
-        return json;
+        const context = pathAndQuery.split('?')[0];
+        return fetchAccurateWithRetry(async () => {
+          const reqTs = new Date().toISOString();
+          const reqSig = await signAccurateTimestamp(reqTs, signatureSecret);
+          return fetch(`${host}/accurate/api${pathAndQuery}`, {
+            headers: {
+              Authorization: `Bearer ${apiToken}`,
+              'X-Api-Timestamp': reqTs,
+              'X-Api-Signature': reqSig,
+            },
+          });
+        }, context);
       },
     };
   }
@@ -193,18 +235,17 @@ async function connectAccurate(): Promise<AccurateClient> {
   return {
     dbName,
     get: async (pathAndQuery: string) => {
-      const res = await fetch(`${host}/accurate/api${pathAndQuery}`, {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'X-Session-ID': session,
-        },
-      });
-      const json = await parseJsonSafe(res, pathAndQuery.split('?')[0]);
-      if (!res.ok || json.s === false) {
-        const msg = Array.isArray(json?.d) ? json.d.join(', ') : json?.message || 'Accurate API error';
-        throw new Error(msg);
-      }
-      return json;
+      const context = pathAndQuery.split('?')[0];
+      return fetchAccurateWithRetry(
+        () =>
+          fetch(`${host}/accurate/api${pathAndQuery}`, {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'X-Session-ID': session,
+            },
+          }),
+        context
+      );
     },
   };
 }
@@ -321,6 +362,78 @@ Deno.serve(async (req) => {
       });
     }
 
+    if (action === 'inspect_item') {
+      const targetCode = String(payload.kodeBarang ?? '').trim().toUpperCase();
+      const cutoffIso = String(payload.cutoffDate ?? '2026-09-01');
+      if (!targetCode) return jsonResponse(400, { error: 'kodeBarang wajib diisi.' });
+
+      const itemListRes = await acc.get(
+        `/item/list.do?fields=id,no,name,itemType,suspended,itemCategory,unit1,unit2,ratio2,unit3,ratio3,unit4,ratio4,unit5,ratio5,avgCost,cost&filter.keywords.op=EQUAL&filter.keywords.val=${encodeURIComponent(targetCode)}&sp.page=1&sp.pageSize=20`
+      );
+      const matchedItems = ((itemListRes.d ?? []) as Array<Record<string, unknown>>).filter(
+        (it) => String(it.no ?? '').trim().toUpperCase() === targetCode
+      );
+      if (matchedItems.length === 0) {
+        return jsonResponse(404, { error: `Barang ${targetCode} tidak ditemukan di Accurate.` });
+      }
+      const itemSummary = matchedItems[0];
+      const itemId = Number(itemSummary.id);
+      const itemDetailRes = await acc.get(`/item/detail.do?id=${itemId}`).catch(() => null);
+      const itemDetail = (itemDetailRes as { d?: Record<string, unknown> } | null)?.d ?? null;
+
+      const cutoffFormatted = formatAccurateDate(cutoffIso);
+      const invListRes = await acc.get(
+        `/purchase-invoice/list.do?fields=id,number,transDate,vendor&filter.transDate.op=GREATER_EQUAL_THAN&filter.transDate.val=${encodeURIComponent(cutoffFormatted)}&sp.sort=transDate|desc&sp.page=1&sp.pageSize=100`
+      );
+      const invRows = (invListRes.d ?? []) as Array<{ id: number; number: string; transDate: string }>;
+      const matchingLines: Array<Record<string, unknown>> = [];
+      for (let i = 0; i < invRows.length; i += 4) {
+        const batch = invRows.slice(i, i + 4);
+        const details = await Promise.all(
+          batch.map((inv) => acc.get(`/purchase-invoice/detail.do?id=${inv.id}`).catch(() => null))
+        );
+        for (const d of details) {
+          const inv = (d as { d?: Record<string, unknown> } | null)?.d;
+          const lines = (inv?.detailItem ?? []) as Array<Record<string, unknown>>;
+          for (const line of lines) {
+            const lineItem = line.item as { id?: number; no?: string } | undefined;
+            if (Number(lineItem?.id ?? 0) === itemId) {
+              matchingLines.push({
+                invoiceNo: inv?.number,
+                transDate: inv?.transDate,
+                vendor: (inv?.vendor as { name?: string } | undefined)?.name ?? null,
+                rate: inv?.rate ?? null,
+                quantity: line.quantity ?? null,
+                itemUnit: line.itemUnit ?? null,
+                unitRatio: line.unitRatio ?? null,
+                ratio: line.ratio ?? null,
+                unitPrice: line.unitPrice ?? null,
+                totalPrice: line.totalPrice ?? null,
+              });
+            }
+          }
+        }
+      }
+
+      return jsonResponse(200, {
+        success: true,
+        item: {
+          id: itemSummary.id,
+          no: itemSummary.no,
+          name: itemSummary.name,
+          unit1: itemDetail?.unit1 ?? itemSummary.unit1 ?? null,
+          unit2: itemDetail?.unit2 ?? itemSummary.unit2 ?? null,
+          ratio2: itemDetail?.ratio2 ?? itemSummary.ratio2 ?? null,
+          unit3: itemDetail?.unit3 ?? itemSummary.unit3 ?? null,
+          ratio3: itemDetail?.ratio3 ?? itemSummary.ratio3 ?? null,
+          avgCost: itemDetail?.avgCost ?? itemSummary.avgCost ?? null,
+          cost: itemDetail?.cost ?? itemSummary.cost ?? null,
+        },
+        totalInvoicesScannedSample: invRows.length,
+        matchingLines,
+      });
+    }
+
     if (action === 'preview_sync') {
       const hppSource =
         payload.hppSource === 'AVG_COST'
@@ -349,24 +462,33 @@ Deno.serve(async (req) => {
         });
       }
 
-      // 1. Pull active inventory items (suspended = false)
-      const activeItems: Array<{
+      // 1. Pull active inventory items (suspended = false) with multi-unit ratios
+      interface AccurateItemRow {
         id: number;
         no: string;
         name: string;
         itemCategory?: { name?: string };
         unit1?: { name?: string };
+        unit2?: { name?: string };
+        ratio2?: number;
+        unit3?: { name?: string };
+        ratio3?: number;
+        unit4?: { name?: string };
+        ratio4?: number;
+        unit5?: { name?: string };
+        ratio5?: number;
         avgCost?: number;
         cost?: number;
         suspended?: boolean;
-      }> = [];
+      }
+      const activeItems: AccurateItemRow[] = [];
 
       let page = 1;
       while (page <= 30) {
         const res = await acc.get(
-          `/item/list.do?fields=id,no,name,itemType,suspended,itemCategory,unit1,avgCost,cost&filter.suspended=false&filter.itemType=INVENTORY&sp.page=${page}&sp.pageSize=100`
+          `/item/list.do?fields=id,no,name,itemType,suspended,itemCategory,unit1,unit2,ratio2,unit3,ratio3,unit4,ratio4,unit5,ratio5,avgCost,cost&filter.suspended=false&filter.itemType=INVENTORY&sp.page=${page}&sp.pageSize=100`
         );
-        const rows = (res.d ?? []) as typeof activeItems;
+        const rows = (res.d ?? []) as AccurateItemRow[];
         if (rows.length === 0) break;
         activeItems.push(...rows);
         const pageCount = Number((res.sp as { pageCount?: number } | undefined)?.pageCount ?? 1);
@@ -374,59 +496,153 @@ Deno.serve(async (req) => {
         page += 1;
       }
 
+      const itemUnitMetaById = new Map<
+        number,
+        { baseUnitName: string; ratiosByUnitName: Map<string, number> }
+      >();
+      for (const it of activeItems) {
+        const baseName = String(it.unit1?.name ?? 'PCS').trim();
+        const rMap = new Map<string, number>();
+        if (baseName) rMap.set(baseName.toUpperCase(), 1);
+        const multiPairs: Array<[string | undefined, number | undefined]> = [
+          [it.unit2?.name, it.ratio2],
+          [it.unit3?.name, it.ratio3],
+          [it.unit4?.name, it.ratio4],
+          [it.unit5?.name, it.ratio5],
+        ];
+        for (const [uName, uRatio] of multiPairs) {
+          const cleanU = String(uName ?? '').trim().toUpperCase();
+          const cleanR = Number(uRatio ?? 0);
+          if (cleanU && Number.isFinite(cleanR) && cleanR > 0) {
+            rMap.set(cleanU, cleanR);
+          }
+        }
+        itemUnitMetaById.set(it.id, { baseUnitName: baseName || 'Pcs', ratiosByUnitName: rMap });
+      }
+
       // 2. Collect ALL purchase invoice candidates >= cutoffDate across all suppliers
       interface InvoiceCandidate {
         price: number;
+        rawLinePrice: number;
+        lineRatio: number;
+        unitName: string;
+        qty: number;
         invoiceNo: string;
         transDateIso: string | null;
         vendor: string;
       }
       const invoicesByItemId = new Map<number, InvoiceCandidate[]>();
+      let invoicesScannedCount = 0;
+      let failedInvoiceDetailsCount = 0;
 
       if (hppSource !== 'AVG_COST') {
         const cutoffFormatted = formatAccurateDate(cutoffIso);
         const allInvoices: Array<{ id: number; number: string; transDate: string; vendor?: { name?: string } }> = [];
         let invPage = 1;
-        while (invPage <= 20) {
+        while (invPage <= 30) {
           const invList = await acc.get(
-            `/purchase-invoice/list.do?fields=id,number,transDate,vendor&filter.transDate.op=GREATER_EQUAL_THAN&filter.transDate.val=${encodeURIComponent(cutoffFormatted)}&sp.sort=transDate|desc&sp.page=${invPage}&sp.pageSize=50`
+            `/purchase-invoice/list.do?fields=id,number,transDate,vendor&filter.transDate.op=GREATER_EQUAL_THAN&filter.transDate.val=${encodeURIComponent(cutoffFormatted)}&sp.sort=transDate|desc&sp.page=${invPage}&sp.pageSize=100`
           );
           const rows = (invList.d ?? []) as typeof allInvoices;
           if (rows.length === 0) break;
-          allInvoices.push(...rows);
+          let hitBeforeCutoff = false;
+          for (const row of rows) {
+            const iso = parseAccurateDateToIso(row.transDate);
+            if (iso && iso < cutoffIso) {
+              hitBeforeCutoff = true;
+              continue;
+            }
+            allInvoices.push(row);
+          }
+          if (hitBeforeCutoff) break;
           const pageCount = Number((invList.sp as { pageCount?: number } | undefined)?.pageCount ?? 1);
           if (invPage >= pageCount) break;
           invPage += 1;
         }
+        invoicesScannedCount = allInvoices.length;
 
-        // Batch 4 at a time to respect Accurate's 8 req/sec rate limit
+        // Batch 4 at a time (with retry in acc.get) to respect Accurate rate limits
         for (let i = 0; i < allInvoices.length; i += 4) {
           const batch = allInvoices.slice(i, i + 4);
           const details = await Promise.all(
-            batch.map((inv) => acc.get(`/purchase-invoice/detail.do?id=${inv.id}`).catch(() => null))
+            batch.map(async (inv) => {
+              try {
+                return await acc.get(`/purchase-invoice/detail.do?id=${inv.id}`);
+              } catch {
+                failedInvoiceDetailsCount += 1;
+                return null;
+              }
+            })
           );
           for (const d of details) {
-            const inv = (d as { d?: { number?: string; transDate?: string; vendor?: { name?: string }; detailItem?: Array<{ item?: { id?: number }; unitPrice?: number }> } } | null)?.d;
+            const inv = (d as {
+              d?: {
+                number?: string;
+                transDate?: string;
+                rate?: number;
+                vendor?: { name?: string };
+                detailItem?: Array<{
+                  item?: { id?: number; unit1?: { name?: string } };
+                  itemUnit?: { name?: string; ratio?: number } | string;
+                  itemUnitName?: string;
+                  unitRatio?: number;
+                  ratio?: number;
+                  quantity?: number;
+                  unitPrice?: number;
+                  totalPrice?: number;
+                }>;
+              };
+            } | null)?.d;
             if (!inv?.detailItem) continue;
             const invNo = String(inv.number ?? '').trim();
             const transDateIso = parseAccurateDateToIso(inv.transDate);
+            if (transDateIso && transDateIso < cutoffIso) continue;
             const vendorName = String(inv.vendor?.name ?? '').trim();
+            const fxRate = Number(inv.rate ?? 1);
+            const effectiveRate = Number.isFinite(fxRate) && fxRate > 0 ? fxRate : 1;
 
             for (const line of inv.detailItem) {
               const itemId = Number(line?.item?.id ?? 0);
-              const unitPrice = Number(line?.unitPrice ?? 0);
-              if (itemId > 0 && unitPrice > 0) {
-                const list = invoicesByItemId.get(itemId) ?? [];
-                if (!list.some((x) => x.invoiceNo === invNo && Math.abs(x.price - unitPrice) < 0.01)) {
-                  list.push({
-                    price: unitPrice,
-                    invoiceNo: invNo,
-                    transDateIso,
-                    vendor: vendorName,
-                  });
-                  invoicesByItemId.set(itemId, list);
+              const qty = Number(line?.quantity ?? 0);
+              const rawUnitPrice = Number(line?.unitPrice ?? 0);
+              const rawTotalPrice = Number(line?.totalPrice ?? 0);
+              const rawLinePrice =
+                qty > 0 && rawTotalPrice > 0
+                  ? (rawTotalPrice / qty) * effectiveRate
+                  : rawUnitPrice * effectiveRate;
+
+              if (itemId <= 0 || rawLinePrice <= 0) continue;
+
+              const itemMeta = itemUnitMetaById.get(itemId);
+              const unitObj = typeof line?.itemUnit === 'object' && line.itemUnit ? line.itemUnit : null;
+              const unitName = String(
+                unitObj?.name ?? (typeof line?.itemUnit === 'string' ? line.itemUnit : '') ?? line?.itemUnitName ?? ''
+              ).trim();
+
+              let lineRatio = Number(line?.unitRatio ?? line?.ratio ?? unitObj?.ratio ?? 0);
+              if ((!Number.isFinite(lineRatio) || lineRatio <= 1) && unitName && itemMeta) {
+                const mappedRatio = itemMeta.ratiosByUnitName.get(unitName.toUpperCase());
+                if (mappedRatio && mappedRatio > 1) {
+                  lineRatio = mappedRatio;
                 }
               }
+              if (!Number.isFinite(lineRatio) || lineRatio < 1) {
+                lineRatio = 1;
+              }
+
+              const baseUnitPrice = rawLinePrice / lineRatio;
+              const list = invoicesByItemId.get(itemId) ?? [];
+              list.push({
+                price: baseUnitPrice,
+                rawLinePrice,
+                lineRatio,
+                unitName: unitName || itemMeta?.baseUnitName || 'Pcs',
+                qty,
+                invoiceNo: invNo,
+                transDateIso,
+                vendor: vendorName,
+              });
+              invoicesByItemId.set(itemId, list);
             }
           }
         }
@@ -434,7 +650,7 @@ Deno.serve(async (req) => {
 
       const pendingKeys = new Set(
         (pendingReqs ?? []).map(
-          (r) => `${r.product_id}|${r.invoice_no ?? ''}|${Math.round(Number(r.hpp_baru))}`
+          (r) => `${r.product_id}|${r.invoice_no ?? ''}|${roundHpp2(Number(r.hpp_baru))}`
         )
       );
 
@@ -459,14 +675,55 @@ Deno.serve(async (req) => {
         seenAccIds.add(item.id);
         const existing = prodByAccId.get(item.id) ?? prodByKode.get(item.no.trim().toUpperCase());
         const conv = Number(existing?.konversi_satuan ?? 1) || 1;
-        const avgUnitHpp = Math.max(0, Math.round(Number(item.avgCost ?? item.cost ?? 0) / conv));
-        const currentHpp = Number(existing?.hpp_beli ?? 0);
+        const baseUnitLabel = String(item.unit1?.name ?? 'Pcs').trim();
+        const avgUnitHpp = roundHpp2(Number(item.avgCost ?? item.cost ?? 0) / conv);
+        const currentHpp = roundHpp2(Number(existing?.hpp_beli ?? 0));
 
-        const rawInvoices = (invoicesByItemId.get(item.id) ?? []).map((inv) => ({
+        // Convert invoice candidates to per-Pcs & deduplicate per (vendor, rounded unitHpp), keeping newest invoice
+        const rawConverted = (invoicesByItemId.get(item.id) ?? []).map((inv) => ({
           ...inv,
-          unitHpp: Math.max(0, Math.round(inv.price / conv)),
+          unitHpp: roundHpp2(inv.price / conv),
         }));
-        rawInvoices.sort((a, b) => b.unitHpp - a.unitHpp);
+        rawConverted.sort((a, b) => {
+          const dCmp = (b.transDateIso ?? '').localeCompare(a.transDateIso ?? '');
+          if (dCmp !== 0) return dCmp;
+          return b.unitHpp - a.unitHpp;
+        });
+
+        const dedupByVendorPrice = new Map<string, (typeof rawConverted)[number]>();
+        for (const inv of rawConverted) {
+          if (inv.unitHpp <= 0) continue;
+          const k = `${inv.vendor.trim().toUpperCase()}|${inv.unitHpp}`;
+          if (!dedupByVendorPrice.has(k)) {
+            dedupByVendorPrice.set(k, inv);
+          }
+        }
+        const rawInvoices = Array.from(dedupByVendorPrice.values()).sort((a, b) => b.unitHpp - a.unitHpp);
+        const minInvoicePrice = rawInvoices.reduce(
+          (mn, inv) => (inv.unitHpp > 0 && inv.unitHpp < mn ? inv.unitHpp : mn),
+          Number.POSITIVE_INFINITY
+        );
+
+        const buildInvoiceNote = (inv: (typeof rawInvoices)[number], isSuspect: boolean): string => {
+          const baseDesc =
+            inv.lineRatio > 1
+              ? `Faktur ${inv.qty} ${inv.unitName} (${formatRpLabel(inv.rawLinePrice)} ÷ ${inv.lineRatio}) → ${formatRpLabel(inv.unitHpp)}/${baseUnitLabel}`
+              : `Faktur ${inv.qty} ${inv.unitName} @ ${formatRpLabel(inv.unitHpp)}/${baseUnitLabel}`;
+          if (isSuspect) {
+            const refCost = avgUnitHpp >= 50 ? avgUnitHpp : minInvoicePrice;
+            return `[CEK SATUAN: ${formatRpLabel(inv.unitHpp)} jauh di atas acuan ${formatRpLabel(refCost)}] • ${baseDesc}`;
+          }
+          return baseDesc;
+        };
+
+        const checkSuspect = (inv: (typeof rawInvoices)[number]): boolean => {
+          if (inv.lineRatio > 1) return false;
+          if (avgUnitHpp >= 50 && inv.unitHpp >= avgUnitHpp * 5) return true;
+          if (Number.isFinite(minInvoicePrice) && minInvoicePrice >= 50 && inv.unitHpp >= minInvoicePrice * 10) {
+            return true;
+          }
+          return false;
+        };
 
         const candidateProposals: Array<{
           hpp_baru: number;
@@ -474,6 +731,7 @@ Deno.serve(async (req) => {
           invoice_date: string | null;
           supplier_name: string | null;
           notes: string;
+          isSuspect: boolean;
         }> = [];
 
         if (hppSource === 'AVG_COST') {
@@ -483,18 +741,21 @@ Deno.serve(async (req) => {
               invoice_no: 'AVG-COST',
               invoice_date: null,
               supplier_name: 'Accurate Rata-Rata',
-              notes: 'Tarikan HPP Rata-Rata (avgCost) Accurate',
+              notes: `HPP Rata-Rata (avgCost/${baseUnitLabel}) Accurate`,
+              isSuspect: false,
             });
           }
         } else if (hppSource === 'INVOICE') {
           if (rawInvoices.length > 0) {
             for (const inv of rawInvoices) {
+              const suspect = checkSuspect(inv);
               candidateProposals.push({
                 hpp_baru: inv.unitHpp,
                 invoice_no: inv.invoiceNo || null,
                 invoice_date: inv.transDateIso,
                 supplier_name: inv.vendor || null,
-                notes: 'Faktur pembelian Accurate (>= cut-off)',
+                notes: buildInvoiceNote(inv, suspect),
+                isSuspect: suspect,
               });
             }
           } else if (avgUnitHpp > 0) {
@@ -503,43 +764,51 @@ Deno.serve(async (req) => {
               invoice_no: 'AVG-COST',
               invoice_date: null,
               supplier_name: 'Accurate Rata-Rata',
-              notes: 'Fallback avgCost (belum ada faktur >= cut-off)',
+              notes: `Fallback avgCost/${baseUnitLabel} (belum ada faktur >= cut-off)`,
+              isSuspect: false,
             });
           }
         } else {
-          // HIGHEST mode: send ALL distinct supplier invoices >= cutoff + avgCost for comparison & MAX approval
+          // HIGHEST mode: send distinct supplier/price invoices >= cutoff + avgCost for comparison & MAX approval
           for (const inv of rawInvoices) {
+            const suspect = checkSuspect(inv);
             candidateProposals.push({
               hpp_baru: inv.unitHpp,
               invoice_no: inv.invoiceNo || null,
               invoice_date: inv.transDateIso,
               supplier_name: inv.vendor || null,
-              notes: 'Faktur pembelian Accurate (>= cut-off)',
+              notes: buildInvoiceNote(inv, suspect),
+              isSuspect: suspect,
             });
           }
-          const alreadyHasSameAvg = candidateProposals.some((c) => c.hpp_baru === avgUnitHpp);
+          const alreadyHasSameAvg = candidateProposals.some(
+            (c) => Math.abs(c.hpp_baru - avgUnitHpp) < 0.01
+          );
           if (avgUnitHpp > 0 && !alreadyHasSameAvg) {
             candidateProposals.push({
               hpp_baru: avgUnitHpp,
               invoice_no: 'AVG-COST',
               invoice_date: null,
               supplier_name: 'Accurate Rata-Rata',
-              notes: 'Pembanding HPP Rata-Rata (avgCost) Accurate',
+              notes: `Pembanding HPP Rata-Rata (avgCost/${baseUnitLabel}) Accurate`,
+              isSuspect: false,
             });
           }
         }
 
-        const recommendedMaxHpp = candidateProposals.reduce((mx, c) => Math.max(mx, c.hpp_baru), 0);
+        const normalCandidates = candidateProposals.filter((c) => !c.isSuspect);
+        const poolForMax = normalCandidates.length > 0 ? normalCandidates : candidateProposals;
+        const recommendedMaxHpp = poolForMax.reduce((mx, c) => Math.max(mx, c.hpp_baru), 0);
 
         if (!existing) {
-          // Insert new products at hpp_beli = 0 so every HPP is reviewed in Approval Harga first
+          // Insert new products at hpp_beli = 0 in apply_sync so every HPP is reviewed in Approval Harga first
           newProducts.push({
             accurate_item_id: item.id,
             accurate_category_name: accCatName,
             kode_barang: item.no.trim(),
             nama_produk: item.name.trim(),
             category_id: targetCatId,
-            satuan: item.unit1?.name ?? 'Pcs',
+            satuan: baseUnitLabel || 'Pcs',
             hpp_beli: recommendedMaxHpp,
             hpp_source: rawInvoices.length > 0 ? 'ACCURATE_API' : 'ACCURATE_AVG',
           });
@@ -560,10 +829,10 @@ Deno.serve(async (req) => {
           const validChanges = candidateProposals.filter(
             (cp) =>
               cp.hpp_baru > 0 &&
-              Math.abs(cp.hpp_baru - currentHpp) >= 1 &&
-              !pendingKeys.has(`${existing.id}|${cp.invoice_no ?? ''}|${cp.hpp_baru}`)
+              Math.abs(cp.hpp_baru - currentHpp) >= 0.01 &&
+              !pendingKeys.has(`${existing.id}|${cp.invoice_no ?? ''}|${roundHpp2(cp.hpp_baru)}`)
           );
-          if (validChanges.length > 0 && recommendedMaxHpp !== currentHpp) {
+          if (validChanges.length > 0 && Math.abs(recommendedMaxHpp - currentHpp) >= 0.01) {
             for (const cp of validChanges) {
               hppChanges.push({
                 product_id: existing.id,
@@ -595,6 +864,8 @@ Deno.serve(async (req) => {
         totalFetchedActive: activeItems.length,
         skippedByCategory,
         unchangedCount,
+        invoicesScannedCount,
+        failedInvoiceDetailsCount,
         newProducts,
         hppChanges,
         deactivatedItems,

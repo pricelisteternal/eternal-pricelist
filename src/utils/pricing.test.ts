@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateTierPrices,
   formatRupiah,
+  formatUnitCost,
   formatWhatsAppQuote,
   parseAccuratePurchaseRows,
   pickTierForQty,
@@ -15,6 +16,8 @@ describe('pricing utilities', () => {
     expect(roundRupiah(545.4)).toBe(545);
     expect(formatRupiah(550.8)).toBe('Rp 551');
     expect(formatRupiah(null)).toBe('—');
+    expect(formatUnitCost(349.21)).toBe('Rp 349,21');
+    expect(formatUnitCost(350)).toBe('Rp 350');
   });
 
   it('computes HPP Efektif, Harga Dasar, CRM (+1%), and Sales (+2%) accurately', () => {

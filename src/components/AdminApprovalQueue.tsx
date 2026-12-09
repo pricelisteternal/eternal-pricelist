@@ -5,8 +5,12 @@ import {
   approveAllHighestHppRequests,
   decideHppChangeRequest,
 } from '../services/pricelistService';
-import { formatNumber, formatRupiah } from '../utils/pricing';
+import { formatNumber, formatUnitCost } from '../utils/pricing';
 import { ConfirmDialog } from './ConfirmDialog';
+
+function isUnitAnomalyNote(notes: string | null | undefined): boolean {
+  return Boolean(notes && notes.includes('[CEK SATUAN'));
+}
 
 interface AdminApprovalQueueProps {
   requests: HppChangeRequest[];
@@ -37,8 +41,15 @@ export function AdminApprovalQueue({
   const { maxPendingByProduct, highestIdByProduct, pendingProductCount } = useMemo(() => {
     const maxMap = new Map<string, number>();
     const winnerIdMap = new Map<string, string>();
+    const hasNormalByProduct = new Set<string>();
+    for (const r of requests) {
+      if (r.status === 'PENDING' && !isUnitAnomalyNote(r.notes)) {
+        hasNormalByProduct.add(r.product_id);
+      }
+    }
     for (const r of requests) {
       if (r.status !== 'PENDING') continue;
+      if (hasNormalByProduct.has(r.product_id) && isUnitAnomalyNote(r.notes)) continue;
       const prevMax = maxMap.get(r.product_id) ?? -1;
       if (r.hpp_baru > prevMax) {
         maxMap.set(r.product_id, r.hpp_baru);
@@ -240,11 +251,16 @@ export function AdminApprovalQueue({
                       )}
                     </td>
                     <td data-label="HPP Lama" className="font-medium text-[var(--ink-secondary)]">
-                      {formatRupiah(req.hpp_lama)}
+                      {formatUnitCost(req.hpp_lama)}
                     </td>
                     <td data-label="HPP Baru" className="font-bold text-[var(--ink-primary)]">
                       <div className="flex flex-col items-end gap-0.5">
-                        <span>{formatRupiah(req.hpp_baru)}</span>
+                        <span>{formatUnitCost(req.hpp_baru)}</span>
+                        {req.status === 'PENDING' && isUnitAnomalyNote(req.notes) && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                            Cek Satuan
+                          </span>
+                        )}
                         {req.status === 'PENDING' && highestIdByProduct.get(req.product_id) === req.id && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-[var(--brand-50)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand-700)]">
                             <TrendingUp className="h-2.5 w-2.5" aria-hidden="true" />
@@ -252,6 +268,7 @@ export function AdminApprovalQueue({
                           </span>
                         )}
                         {req.status === 'PENDING' &&
+                          !isUnitAnomalyNote(req.notes) &&
                           highestIdByProduct.get(req.product_id) !== req.id &&
                           (maxPendingByProduct.get(req.product_id) ?? 0) > req.hpp_baru && (
                             <span className="text-[10px] font-medium text-[var(--ink-muted)]">
@@ -339,7 +356,7 @@ export function AdminApprovalQueue({
           pendingAction
             ? `${pendingAction.req.nama_produk ?? ''} akan ${
                 pendingAction.decision === 'APPROVE'
-                  ? `diubah dari ${formatRupiah(pendingAction.req.hpp_lama)} menjadi ${formatRupiah(
+                  ? `diubah dari ${formatUnitCost(pendingAction.req.hpp_lama)} menjadi ${formatUnitCost(
                       pendingAction.req.hpp_baru
                     )} dan langsung memperbarui harga CRM & Sales.`
                   : 'tetap menggunakan HPP saat ini.'
@@ -372,7 +389,7 @@ export function AdminApprovalQueue({
       <ConfirmDialog
         open={confirmBatchOpen}
         title={`ACC HPP Tertinggi (${pendingProductCount} Produk)?`}
-        description="Sistem akan memilih harga tertinggi per produk (antar supplier faktur & avgCost), langsung memperbarui Master HPP, dan otomatis menutup opsi harga yang lebih rendah pada produk yang sama."
+        description="Sistem akan memilih harga tertinggi per produk yang valid per Pcs (anomali [CEK SATUAN] dilewati otomatis bila ada kandidat wajar), langsung memperbarui Master HPP, dan menutup opsi yang lebih rendah pada produk yang sama."
         confirmLabel="Ya, ACC Semua Tertinggi"
         tone="primary"
         busy={busy}
