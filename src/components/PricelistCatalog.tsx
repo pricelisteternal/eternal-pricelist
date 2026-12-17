@@ -568,7 +568,7 @@ export function PricelistCatalog({
                 {canViewHpp && (
                   <>
                     <th scope="col">HPP Beli</th>
-                    <th scope="col">Ongkir</th>
+                    <th scope="col">Pengaman Harga</th>
                     <th scope="col">HPP Efektif</th>
                   </>
                 )}
@@ -628,7 +628,7 @@ export function PricelistCatalog({
                             </div>
                           )}
                         </td>
-                        <td data-label="Ongkir" className="text-[var(--ink-secondary)]">
+                        <td data-label="Pengaman Harga" className="text-[var(--ink-secondary)]">
                           +{formatNumber(product.ongkir_efektif_rp)}
                           {product.ongkir_override_rp !== null && (
                             <span className="ml-1 text-[10px] font-bold text-amber-700">(khusus)</span>
@@ -855,7 +855,7 @@ export function PricelistCatalog({
                   </button>
                 </div>
 
-                {/* Strip HPP Lengkap (HPP Asli Pembelian/Manual, Pasar, Ongkir, HPP Efektif) untuk Admin & Kepala Penjualan */}
+                {/* Strip HPP Lengkap (HPP Asli Pembelian/Manual, Pasar, Pengaman Harga, HPP Efektif) untuk Admin & Kepala Penjualan */}
                 {canViewHpp && (
                   <div className="tabular-nums rounded-2xl border border-amber-200 bg-[var(--warn-50)] px-3 py-2.5 space-y-1.5 text-xs">
                     <div className="flex items-center justify-between gap-2">
@@ -879,7 +879,7 @@ export function PricelistCatalog({
                         )}
                       </div>
                       <div>
-                        <div className="text-[11px] text-[var(--ink-muted)]">Ongkir</div>
+                        <div className="text-[11px] text-[var(--ink-muted)]">Pengaman Harga</div>
                         <div className="font-bold text-[var(--ink-primary)]">
                           +{formatNumber(p.ongkir_efektif_rp)}
                         </div>

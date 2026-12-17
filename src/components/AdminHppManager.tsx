@@ -146,7 +146,7 @@ export function AdminHppManager({
     const ongkirOverride =
       ongkirOverrideInput.trim() === '' ? null : Number(ongkirOverrideInput);
     if (ongkirOverride !== null && (!Number.isFinite(ongkirOverride) || ongkirOverride < 0)) {
-      setErrorMsg('Ongkir khusus tidak valid.');
+      setErrorMsg('Pengaman harga khusus tidak valid.');
       return;
     }
 
@@ -185,9 +185,9 @@ export function AdminHppManager({
         );
       } else if (hasOngkirChange) {
         setEditingProduct(null);
-        await onSubmitted(`Ongkir khusus ${editingProduct.nama_produk} diperbarui.`);
+        await onSubmitted(`Pengaman harga khusus ${editingProduct.nama_produk} diperbarui.`);
       } else {
-        setErrorMsg('Tidak ada perubahan HPP atau ongkir.');
+        setErrorMsg('Tidak ada perubahan HPP atau pengaman harga.');
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan pengajuan.');
@@ -932,7 +932,7 @@ export function AdminHppManager({
         <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-white p-4 lg:col-span-3">
           <div>
             <label htmlFor={searchId} className="mb-1 block text-xs font-semibold text-[var(--ink-secondary)]">
-              Pilih Produk untuk Edit HPP / Ongkir Khusus
+              Pilih Produk untuk Edit HPP / Pengaman Harga Khusus
             </label>
             <div className="relative">
               <Search
@@ -981,7 +981,7 @@ export function AdminHppManager({
                         HPP: {formatNumber(p.hpp_beli)}
                       </div>
                       <div className="text-[11px] text-[var(--ink-secondary)]">
-                        Ongkir: +{formatNumber(p.ongkir_efektif_rp)}
+                        Pengaman Harga: +{formatNumber(p.ongkir_efektif_rp)}
                       </div>
                     </div>
                   </button>
@@ -1023,7 +1023,7 @@ export function AdminHppManager({
 
               <div>
                 <label htmlFor={ongkirInputId} className="mb-1 block text-xs font-semibold">
-                  Ongkir Khusus Item Ini (Opsional — kosongkan untuk ikut kategori)
+                  Pengaman Harga Khusus Item Ini (Opsional — kosongkan untuk ikut kategori)
                 </label>
                 <input
                   id={ongkirInputId}
@@ -1101,7 +1101,7 @@ export function AdminHppManager({
               <p className="font-semibold text-[var(--ink-primary)]">Belum ada produk dipilih</p>
               <p className="mt-1 max-w-xs text-xs">
                 Klik salah satu produk di daftar sebelah kiri untuk mengubah HPP Beli atau mengatur
-                ongkir khusus.
+                pengaman harga khusus.
               </p>
             </div>
           )}

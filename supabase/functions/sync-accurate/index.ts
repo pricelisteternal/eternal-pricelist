@@ -415,6 +415,12 @@ Deno.serve(async (req) => {
         for (const d of details) {
           const inv = (d as { d?: Record<string, unknown> } | null)?.d;
           const lines = (inv?.detailItem ?? []) as Array<Record<string, unknown>>;
+          const expenses = (inv?.detailExpense ?? []) as Array<Record<string, unknown>>;
+          const invoiceItemSubtotal = lines.reduce(
+            (accSum, l) => accSum + (Number(l.totalPrice ?? 0) || Number(l.unitPrice ?? 0) * Number(l.quantity ?? 0)),
+            0
+          );
+          const invoiceItemQtySum = lines.reduce((accSum, l) => accSum + (Number(l.quantity ?? 0) || 0), 0);
           for (const line of lines) {
             const lineItem = line.item as { id?: number; no?: string } | undefined;
             if (Number(lineItem?.id ?? 0) === itemId) {
@@ -423,12 +429,18 @@ Deno.serve(async (req) => {
                 transDate: inv?.transDate,
                 vendor: (inv?.vendor as { name?: string } | undefined)?.name ?? null,
                 rate: inv?.rate ?? null,
-                quantity: line.quantity ?? null,
-                itemUnit: line.itemUnit ?? null,
-                unitRatio: line.unitRatio ?? null,
-                ratio: line.ratio ?? null,
-                unitPrice: line.unitPrice ?? null,
-                totalPrice: line.totalPrice ?? null,
+                subTotal: inv?.subTotal ?? null,
+                totalExpense: inv?.totalExpense ?? null,
+                totalAmount: inv?.totalAmount ?? null,
+                cashDiscount: inv?.cashDiscount ?? null,
+                cashDiscPercent: inv?.cashDiscPercent ?? null,
+                tax1Amount: inv?.tax1Amount ?? null,
+                inclusiveTax: inv?.inclusiveTax ?? null,
+                invoiceItemSubtotal,
+                invoiceItemQtySum,
+                lineKeys: Object.keys(line),
+                rawLine: line,
+                detailExpense: expenses,
               });
             }
           }
@@ -544,6 +556,7 @@ Deno.serve(async (req) => {
       interface InvoiceCandidate {
         price: number;
         rawLinePrice: number;
+        allocatedExpensePerUnit: number;
         lineRatio: number;
         unitName: string;
         qty: number;
@@ -611,6 +624,11 @@ Deno.serve(async (req) => {
                   unitPrice?: number;
                   totalPrice?: number;
                 }>;
+                detailExpense?: Array<{
+                  expenseAmount?: number;
+                  amount?: number;
+                  allocateToItemCost?: boolean | string;
+                }>;
               };
             } | null)?.d;
             if (!inv?.detailItem) continue;
@@ -620,6 +638,24 @@ Deno.serve(async (req) => {
             const vendorName = String(inv.vendor?.name ?? '').trim();
             const fxRate = Number(inv.rate ?? 1);
             const effectiveRate = Number.isFinite(fxRate) && fxRate > 0 ? fxRate : 1;
+
+            // Total biaya tambahan faktur dengan "Alokasi ke Barang = Ya"
+            const allocatedExpenseTotal = (inv.detailExpense ?? []).reduce((sum, exp) => {
+              const allocFlag = exp?.allocateToItemCost === true || exp?.allocateToItemCost === 'true';
+              const amt = Number(exp?.expenseAmount ?? exp?.amount ?? 0);
+              if (!allocFlag || !Number.isFinite(amt) || amt <= 0) return sum;
+              return sum + amt * effectiveRate;
+            }, 0);
+
+            // Hitung total nilai seluruh baris barang di faktur sebagai dasar alokasi proporsional Accurate
+            const allLinesBaseTotal = inv.detailItem.reduce((sum, l) => {
+              const lQty = Number(l?.quantity ?? 0);
+              const lUnit = Number(l?.unitPrice ?? 0);
+              const lTotal = Number(l?.totalPrice ?? 0);
+              const lineVal =
+                lQty > 0 && lTotal > 0 ? lTotal * effectiveRate : lQty > 0 && lUnit > 0 ? lUnit * lQty * effectiveRate : 0;
+              return sum + (lineVal > 0 ? lineVal : 0);
+            }, 0);
 
             for (const line of inv.detailItem) {
               const itemId = Number(line?.item?.id ?? 0);
@@ -632,6 +668,14 @@ Deno.serve(async (req) => {
                   : rawUnitPrice * effectiveRate;
 
               if (itemId <= 0 || rawLinePrice <= 0) continue;
+
+              const lineBaseTotal = qty > 0 ? rawLinePrice * qty : rawLinePrice;
+              const allocatedExpenseForLine =
+                allocatedExpenseTotal > 0 && allLinesBaseTotal > 0
+                  ? allocatedExpenseTotal * (lineBaseTotal / allLinesBaseTotal)
+                  : 0;
+              const rawExpensePerLineUnit = qty > 0 ? allocatedExpenseForLine / qty : 0;
+              const effectiveRawLinePrice = rawLinePrice + rawExpensePerLineUnit;
 
               const itemMeta = itemUnitMetaById.get(itemId);
               const unitObj = typeof line?.itemUnit === 'object' && line.itemUnit ? line.itemUnit : null;
@@ -650,11 +694,13 @@ Deno.serve(async (req) => {
                 lineRatio = 1;
               }
 
-              const baseUnitPrice = rawLinePrice / lineRatio;
+              const baseUnitPrice = effectiveRawLinePrice / lineRatio;
+              const allocatedExpensePerUnit = rawExpensePerLineUnit / lineRatio;
               const list = invoicesByItemId.get(itemId) ?? [];
               list.push({
                 price: baseUnitPrice,
-                rawLinePrice,
+                rawLinePrice: effectiveRawLinePrice,
+                allocatedExpensePerUnit,
                 lineRatio,
                 unitName: unitName || itemMeta?.baseUnitName || 'Pcs',
                 qty,
@@ -702,8 +748,10 @@ Deno.serve(async (req) => {
         // Convert invoice candidates to per-Pcs & CEIL Rp 1, deduplicate per (vendor, rounded unitHpp), keeping newest invoice
         const rawConverted = (invoicesByItemId.get(item.id) ?? []).map((inv) => {
           const exactPerUnit = inv.price / conv;
+          const expensePerUnit = inv.allocatedExpensePerUnit / conv;
           return {
             ...inv,
+            exactExpensePerUnit: roundHpp2(expensePerUnit),
             exactUnitHpp: roundHpp2(exactPerUnit),
             unitHpp: ceilHpp1(exactPerUnit),
           };
@@ -733,10 +781,14 @@ Deno.serve(async (req) => {
             inv.exactUnitHpp !== inv.unitHpp
               ? `${formatRpLabel(inv.exactUnitHpp)} → bulat ${formatRpLabel(inv.unitHpp)}/${baseUnitLabel}`
               : `${formatRpLabel(inv.unitHpp)}/${baseUnitLabel}`;
+          const expenseTag =
+            inv.exactExpensePerUnit > 0
+              ? ` (incl. alokasi biaya +${formatRpLabel(inv.exactExpensePerUnit)})`
+              : '';
           const baseDesc =
             inv.lineRatio > 1
-              ? `Faktur ${inv.qty} ${inv.unitName} (${formatRpLabel(inv.rawLinePrice)} ÷ ${inv.lineRatio}) → ${ceilSuffix}`
-              : `Faktur ${inv.qty} ${inv.unitName} @ ${ceilSuffix}`;
+              ? `Faktur ${inv.qty} ${inv.unitName} (${formatRpLabel(inv.rawLinePrice)} ÷ ${inv.lineRatio}) → ${ceilSuffix}${expenseTag}`
+              : `Faktur ${inv.qty} ${inv.unitName} @ ${ceilSuffix}${expenseTag}`;
           if (isSuspect) {
             const refCost = avgUnitHpp >= 50 ? avgUnitHpp : minInvoicePrice;
             return `[CEK SATUAN: ${formatRpLabel(inv.unitHpp)} jauh di atas acuan ${formatRpLabel(refCost)}] • ${baseDesc}`;

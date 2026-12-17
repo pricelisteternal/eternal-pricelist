@@ -211,7 +211,7 @@ export function AdminProductsManager({
       return;
     }
     if (parsedOngkir !== null && (!Number.isFinite(parsedOngkir) || parsedOngkir < 0)) {
-      setModalError('Ongkir khusus tidak valid.');
+      setModalError('Pengaman harga khusus tidak valid.');
       return;
     }
 
@@ -406,7 +406,7 @@ export function AdminProductsManager({
       <div role="region" aria-labelledby={tableCaptionId} tabIndex={0} className="table-wrapper">
         <table className="pricelist-table adaptive-mobile tabular-nums">
           <caption id={tableCaptionId} className="visually-hidden">
-            Daftar master produk beserta HPP beli, penyesuaian pasar, ongkir, dan status aktif
+            Daftar master produk beserta HPP beli, penyesuaian pasar, pengaman harga, dan status aktif
           </caption>
           <thead>
             <tr>
@@ -416,7 +416,7 @@ export function AdminProductsManager({
               </th>
               <th scope="col">HPP Beli</th>
               <th scope="col">Penyesuaian Pasar</th>
-              <th scope="col">Ongkir</th>
+              <th scope="col">Pengaman Harga</th>
               <th scope="col">HPP Efektif</th>
               <th scope="col">Status</th>
             </tr>
@@ -469,7 +469,7 @@ export function AdminProductsManager({
                     >
                       {pasar > 0 ? `+${formatNumber(pasar)}` : pasar < 0 ? formatNumber(pasar) : '0'}
                     </td>
-                    <td data-label="Ongkir" className="text-[var(--ink-secondary)]">
+                    <td data-label="Pengaman Harga" className="text-[var(--ink-secondary)]">
                       +{formatNumber(p.ongkir_efektif_rp)}
                     </td>
                     <td data-label="HPP Efektif" className="font-bold text-[var(--danger-600)]">
@@ -624,7 +624,7 @@ export function AdminProductsManager({
 
           <div className="rounded-xl bg-[var(--bg-subtle)] px-3.5 py-2.5 text-xs flex items-center justify-between">
             <span className="text-[var(--ink-muted)]">
-              Preview HPP Efektif (+ Ongkir {formatNumber(previewOngkir)}):
+              Preview HPP Efektif (+ Pengaman Harga {formatNumber(previewOngkir)}):
             </span>
             <strong className="tabular-nums text-sm text-[var(--danger-600)]">
               Rp {formatNumber(previewEffectiveHpp)}
@@ -663,7 +663,7 @@ export function AdminProductsManager({
 
             <div>
               <label htmlFor={ongkirId} className="mb-1 block text-xs font-semibold">
-                Ongkir Khusus
+                Pengaman Harga Khusus
               </label>
               <input
                 id={ongkirId}

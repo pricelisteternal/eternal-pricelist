@@ -31,7 +31,7 @@ describe('Role-based access control & approval workflow', () => {
     expect(screen.getByRole('button', { name: /Masuk dengan Google/i })).toBeInTheDocument();
   });
 
-  it('restricts SALES user from viewing HPP, Ongkir, CRM prices, or Admin menus', async () => {
+  it('restricts SALES user from viewing HPP, Pengaman Harga, CRM prices, or Admin menus', async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -202,7 +202,7 @@ describe('Role-based access control & approval workflow', () => {
 
     await user.click(screen.getByRole('button', { name: /Setting Margin & %/i }));
     await waitFor(() => {
-      expect(screen.getByRole('heading', { level: 2, name: /Setting Margin, Ongkir & Persentase/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 2, name: /Setting Margin, Pengaman Harga & Persentase/i })).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole('button', { name: /Setting Produk/i }));
@@ -327,6 +327,7 @@ describe('Role-based access control & approval workflow', () => {
       const popupQty = await screen.findByLabelText(/Simulasi Qty \(Pcs\)/i) as HTMLInputElement;
       expect(popupQty.value).toBe('5.000');
       expect(screen.getByText(/Sumber: Input Manual/i)).toBeInTheDocument();
+      expect(screen.getByText(/Pengaman Harga/i)).toBeInTheDocument();
       expect(screen.getByText(/Harga CRM/i)).toBeInTheDocument();
       expect(screen.getByText(/Harga Sales/i)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Salin SLS/i })).toBeInTheDocument();

@@ -88,7 +88,7 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
       });
 
       setConfirmOpen(false);
-      await onSaved('Setting Margin, Ongkir Kategori, dan Persentase CRM/Sales diperbarui.');
+      await onSaved('Setting Margin, Pengaman Harga Kategori, dan Persentase CRM/Sales diperbarui.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan margin.');
     } finally {
@@ -102,7 +102,7 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
       <div className="apple-card flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0">
           <h2 id="margin-heading" className="text-xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
-            Setting Margin, Ongkir &amp; Persentase
+            Setting Margin, Pengaman Harga &amp; Persentase
           </h2>
           <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
             Kosongkan kotak margin jika tier qty tersebut belum boleh dijual di akun Sales/CRM.
@@ -178,12 +178,12 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
       >
         <table className="pricelist-table tabular-nums">
           <caption id={tableCaptionId} className="visually-hidden">
-            Matriks ongkir default dan margin Rupiah per kategori dan tier qty
+            Matriks pengaman harga default dan margin Rupiah per kategori dan tier qty
           </caption>
           <thead>
             <tr>
               <th scope="col">Kategori Produk</th>
-              <th scope="col">Ongkir Default (Rp)</th>
+              <th scope="col">Pengaman Harga (Rp)</th>
               {payload.tiers.map((t) => (
                 <th key={t.id} scope="col">
                   {t.label}
@@ -201,7 +201,7 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
                   <input
                     type="text"
                     inputMode="decimal"
-                    aria-label={`Ongkir default ${cat.name}`}
+                    aria-label={`Pengaman Harga default ${cat.name}`}
                     value={ongkirMap[cat.id] ?? ''}
                     onChange={(e) =>
                       setOngkirMap((prev) => ({
@@ -242,7 +242,7 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
       <ConfirmDialog
         open={confirmOpen}
         title="Simpan Perubahan Margin & Persentase?"
-        description="Perubahan margin Rupiah, ongkir kategori, dan persentase CRM/Sales akan langsung memperbarui seluruh harga pricelist."
+        description="Perubahan margin Rupiah, pengaman harga kategori, dan persentase CRM/Sales akan langsung memperbarui seluruh harga pricelist."
         confirmLabel="Ya, Simpan & Terapkan"
         busy={saving}
         onConfirm={() => void executeSave()}
