@@ -3,12 +3,14 @@ import {
   calculateTierPrices,
   ceilRupiah,
   ceilToMultiple5,
+  classifyHppChange,
   formatRupiah,
   formatUnitCost,
   formatWhatsAppQuote,
   parseAccuratePurchaseRows,
   pickTierForQty,
   roundRupiah,
+  summarizeHppRequests,
 } from './pricing';
 import type { PricelistProduct } from '../types/pricing';
 
@@ -189,5 +191,27 @@ describe('pricing utilities', () => {
     expect(parsed[0].category_name).toBe('CUP');
     expect(parsed[0].satuan).toBe('Pcs');
     expect(parsed[0].hpp_baru).toBe(0);
+  });
+
+  it('classifies and summarizes HPP changes for difference recap reports', () => {
+    expect(classifyHppChange(0, 661)).toBe('NEW');
+    expect(classifyHppChange(287, 295)).toBe('UP');
+    expect(classifyHppChange(287, 262)).toBe('DOWN');
+    expect(classifyHppChange(300, 300)).toBe('SAME');
+
+    const summary = summarizeHppRequests([
+      { product_id: 'p-1', hpp_lama: 287, hpp_baru: 295 },
+      { product_id: 'p-1', hpp_lama: 287, hpp_baru: 262 },
+      { product_id: 'p-2', hpp_lama: 0, hpp_baru: 661 },
+      { product_id: 'p-3', hpp_lama: 480, hpp_baru: 488 },
+    ]);
+
+    expect(summary.totalRows).toBe(4);
+    expect(summary.uniqueProducts).toBe(3);
+    expect(summary.naikCount).toBe(2);
+    expect(summary.turunCount).toBe(1);
+    expect(summary.baruCount).toBe(1);
+    expect(summary.maxNaikRp).toBe(8);
+    expect(summary.maxTurunRp).toBe(25);
   });
 });

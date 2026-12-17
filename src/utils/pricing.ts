@@ -1,5 +1,6 @@
 import type {
   ChannelMarkups,
+  HppChangeRequest,
   ParsedPurchaseCandidate,
   PricelistProduct,
   ProductTierPrice,
@@ -253,4 +254,70 @@ export function parseAccuratePurchaseRows(
   });
 
   return results;
+}
+
+export type HppDeltaCategory = 'NEW' | 'UP' | 'DOWN' | 'SAME';
+
+/**
+ * Mengklasifikasikan arah perubahan HPP antara harga lama dan baru.
+ */
+export function classifyHppChange(hppLama: number, hppBaru: number): HppDeltaCategory {
+  if (hppLama <= 0 && hppBaru > 0) return 'NEW';
+  if (hppBaru > hppLama) return 'UP';
+  if (hppBaru < hppLama) return 'DOWN';
+  return 'SAME';
+}
+
+export interface HppRecapSummary {
+  totalRows: number;
+  uniqueProducts: number;
+  naikCount: number;
+  turunCount: number;
+  baruCount: number;
+  tetapCount: number;
+  maxNaikRp: number;
+  maxTurunRp: number;
+}
+
+/**
+ * Menghitung ringkasan rekapan selisih HPP untuk laporan cek & export Excel.
+ */
+export function summarizeHppRequests(
+  rows: ReadonlyArray<Pick<HppChangeRequest, 'product_id' | 'hpp_lama' | 'hpp_baru'>>
+): HppRecapSummary {
+  const uniqueIds = new Set<string>();
+  let naikCount = 0;
+  let turunCount = 0;
+  let baruCount = 0;
+  let tetapCount = 0;
+  let maxNaikRp = 0;
+  let maxTurunRp = 0;
+
+  for (const r of rows) {
+    uniqueIds.add(r.product_id);
+    const kind = classifyHppChange(r.hpp_lama, r.hpp_baru);
+    const diff = r.hpp_baru - r.hpp_lama;
+    if (kind === 'NEW') {
+      baruCount += 1;
+    } else if (kind === 'UP') {
+      naikCount += 1;
+      if (diff > maxNaikRp) maxNaikRp = diff;
+    } else if (kind === 'DOWN') {
+      turunCount += 1;
+      if (Math.abs(diff) > maxTurunRp) maxTurunRp = Math.abs(diff);
+    } else {
+      tetapCount += 1;
+    }
+  }
+
+  return {
+    totalRows: rows.length,
+    uniqueProducts: uniqueIds.size,
+    naikCount,
+    turunCount,
+    baruCount,
+    tetapCount,
+    maxNaikRp,
+    maxTurunRp,
+  };
 }

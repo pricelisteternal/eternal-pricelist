@@ -704,13 +704,13 @@ export async function fetchHppChangeRequests(): Promise<HppChangeRequest[]> {
     offset += 1000;
   }
 
-  // Ambil 250 riwayat non-PENDING terbaru untuk tab Disetujui / Ditolak / Semua
+  // Ambil hingga 1.000 riwayat non-PENDING terbaru untuk tab Disetujui / Ditolak / Semua & rekapan
   const { data: historyData, error: histErr } = await supabase
     .from('hpp_change_requests')
     .select(selectCols)
     .neq('status', 'PENDING')
     .order('created_at', { ascending: false })
-    .range(0, 249);
+    .range(0, 999);
   if (histErr) throw new Error(histErr.message);
 
   const combined = [...pendingRows, ...((historyData ?? []) as Array<Record<string, unknown>>)];

@@ -1,11 +1,16 @@
 import { useId, useMemo, useState } from 'react';
-import { CheckCircle2, Clock, RefreshCw, Search, TrendingUp, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, Download, RefreshCw, Search, TrendingUp, XCircle } from 'lucide-react';
 import type { HppChangeRequest, HppRequestStatus } from '../types/pricing';
 import {
   approveAllHighestHppRequests,
   decideHppChangeRequest,
 } from '../services/pricelistService';
-import { formatNumber, formatUnitCost } from '../utils/pricing';
+import {
+  classifyHppChange,
+  formatNumber,
+  formatUnitCost,
+  summarizeHppRequests,
+} from '../utils/pricing';
 import { ConfirmDialog } from './ConfirmDialog';
 
 function isUnitAnomalyNote(notes: string | null | undefined): boolean {
@@ -26,8 +31,12 @@ export function AdminApprovalQueue({
   onDecided,
 }: AdminApprovalQueueProps) {
   const [statusFilter, setStatusFilter] = useState<'ALL' | HppRequestStatus>('PENDING');
+  const [deltaFilter, setDeltaFilter] = useState<'ALL' | 'UP' | 'DOWN' | 'NEW'>('ALL');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [onlyAnomaly, setOnlyAnomaly] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
   const [pendingAction, setPendingAction] = useState<{
     req: HppChangeRequest;
     decision: 'APPROVE' | 'REJECT';
@@ -70,6 +79,14 @@ export function AdminApprovalQueue({
     const list = requests.filter((r) => {
       if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
       if (onlyAnomaly && !isUnitAnomalyNote(r.notes)) return false;
+      if (deltaFilter !== 'ALL' && classifyHppChange(r.hpp_lama, r.hpp_baru) !== deltaFilter) {
+        return false;
+      }
+      if (dateFrom || dateTo) {
+        const effDate = (r.invoice_date || r.created_at).slice(0, 10);
+        if (dateFrom && effDate < dateFrom) return false;
+        if (dateTo && effDate > dateTo) return false;
+      }
       if (q) {
         const hay = `${r.kode_barang ?? ''} ${r.nama_produk ?? ''} ${r.category_name ?? ''} ${r.invoice_no ?? ''} ${r.supplier_name ?? ''} ${r.notes ?? ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -86,7 +103,9 @@ export function AdminApprovalQueue({
       });
     }
     return list;
-  }, [requests, statusFilter, onlyAnomaly, searchQuery]);
+  }, [requests, statusFilter, onlyAnomaly, deltaFilter, dateFrom, dateTo, searchQuery]);
+
+  const recapSummary = useMemo(() => summarizeHppRequests(filtered), [filtered]);
 
   const pendingCount = useMemo(
     () => requests.filter((r) => r.status === 'PENDING').length,
@@ -122,6 +141,108 @@ export function AdminApprovalQueue({
     }
   }
 
+  async function handleExportRecapExcel() {
+    if (filtered.length === 0) return;
+    setExportBusy(true);
+    setErrorMsg(null);
+    try {
+      const XLSX = await import('xlsx');
+      const printedAt = new Date();
+      const statusLabel =
+        statusFilter === 'PENDING'
+          ? 'Menunggu ACC'
+          : statusFilter === 'APPROVED'
+            ? 'Disetujui'
+            : statusFilter === 'REJECTED'
+              ? 'Ditolak'
+              : 'Semua Riwayat';
+      const deltaLabel =
+        deltaFilter === 'UP'
+          ? 'Naik HPP (+)'
+          : deltaFilter === 'DOWN'
+            ? 'Turun HPP (-)'
+            : deltaFilter === 'NEW'
+              ? 'HPP Baru (dari Rp 0)'
+              : 'Semua Selisih';
+
+      const summarySheet = XLSX.utils.json_to_sheet([
+        { Indikator: 'Tanggal Cetak', Nilai: printedAt.toLocaleString('id-ID') },
+        { Indikator: 'Filter Status', Nilai: statusLabel },
+        { Indikator: 'Filter Tipe Selisih', Nilai: deltaLabel },
+        {
+          Indikator: 'Rentang Tanggal (Faktur/Pengajuan)',
+          Nilai: `${dateFrom || 'Awal'} s/d ${dateTo || 'Hari Ini'}`,
+        },
+        { Indikator: 'Kata Kunci Pencarian', Nilai: searchQuery.trim() || '-' },
+        { Indikator: 'Total Baris Tampil', Nilai: recapSummary.totalRows },
+        { Indikator: 'Jumlah Produk Unik', Nilai: recapSummary.uniqueProducts },
+        { Indikator: 'Naik HPP (+)', Nilai: recapSummary.naikCount },
+        { Indikator: 'Kenaikan HPP Maksimum (Rp)', Nilai: recapSummary.maxNaikRp },
+        { Indikator: 'Turun HPP (-)', Nilai: recapSummary.turunCount },
+        { Indikator: 'Penurunan HPP Maksimum (Rp)', Nilai: recapSummary.maxTurunRp },
+        { Indikator: 'Barang Baru (HPP Lama 0)', Nilai: recapSummary.baruCount },
+      ]);
+
+      const detailRows = filtered.map((req, idx) => {
+        const diff = req.hpp_baru - req.hpp_lama;
+        const diffPct =
+          req.hpp_lama > 0 ? Number(((diff / req.hpp_lama) * 100).toFixed(2)) : null;
+        const kind = classifyHppChange(req.hpp_lama, req.hpp_baru);
+        const kindLabel =
+          kind === 'NEW'
+            ? 'HPP Baru'
+            : kind === 'UP'
+              ? 'Naik HPP'
+              : kind === 'DOWN'
+                ? 'Turun HPP'
+                : 'Tetap';
+        const priorityLabel =
+          req.status !== 'PENDING'
+            ? '-'
+            : isUnitAnomalyNote(req.notes)
+              ? 'Cek Satuan'
+              : highestIdByProduct.get(req.product_id) === req.id
+                ? 'Tertinggi'
+                : (maxPendingByProduct.get(req.product_id) ?? 0) > req.hpp_baru
+                  ? 'Di bawah tertinggi'
+                  : '-';
+
+        return {
+          No: idx + 1,
+          'Kode Barang': req.kode_barang ?? '-',
+          'Nama Produk': req.nama_produk ?? req.product_id,
+          Kategori: req.category_name ?? '-',
+          Status: req.status,
+          Rekomendasi: priorityLabel,
+          'Tipe Selisih': kindLabel,
+          Sumber: req.source,
+          'No. Faktur': req.invoice_no ?? '-',
+          'Tgl Faktur': req.invoice_date ?? '-',
+          Supplier: req.supplier_name ?? '-',
+          'HPP Lama (Rp)': req.hpp_lama,
+          'HPP Baru (Rp)': req.hpp_baru,
+          'Selisih (Rp)': diff,
+          'Selisih (%)': diffPct !== null ? `${diff > 0 ? '+' : ''}${diffPct}%` : '-',
+          'Keterangan Satuan / Catatan': req.notes ?? '-',
+          'Tgl Pengajuan': req.created_at.slice(0, 10),
+          'Tgl Keputusan': req.reviewed_at ? req.reviewed_at.slice(0, 10) : '-',
+        };
+      });
+
+      const detailSheet = XLSX.utils.json_to_sheet(detailRows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, summarySheet, 'Ringkasan_Rekap');
+      XLSX.utils.book_append_sheet(wb, detailSheet, 'Detail_Selisih_HPP');
+
+      const dateTag = printedAt.toISOString().slice(0, 10);
+      XLSX.writeFile(wb, `Rekap_Selisih_HPP_Eternal_${dateTag}.xlsx`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal membuat file Excel rekap.');
+    } finally {
+      setExportBusy(false);
+    }
+  }
+
   return (
     <section aria-labelledby="approval-heading" className="space-y-4">
       <div className="apple-card flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -150,6 +271,16 @@ export function AdminApprovalQueue({
 
           <button
             type="button"
+            disabled={loading || exportBusy || filtered.length === 0}
+            onClick={() => void handleExportRecapExcel()}
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1.5 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-45"
+          >
+            <Download className="h-3.5 w-3.5 text-[var(--brand-700)]" aria-hidden="true" />
+            {exportBusy ? 'Menyiapkan...' : `Unduh Rekap Excel (${filtered.length})`}
+          </button>
+
+          <button
+            type="button"
             disabled={loading}
             onClick={() => void onRefresh()}
             className="inline-flex min-h-9 items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
@@ -160,7 +291,49 @@ export function AdminApprovalQueue({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Ringkasan Rekap Selisih (Sesuai Filter Aktif) */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-white px-3.5 py-2.5">
+          <p className="text-[11px] font-medium text-[var(--ink-muted)]">Rekap Tampil</p>
+          <p className="mt-0.5 text-base font-bold text-[var(--ink-primary)] tabular-nums">
+            {recapSummary.totalRows}{' '}
+            <span className="text-xs font-medium text-[var(--ink-muted)]">
+              ({recapSummary.uniqueProducts} produk)
+            </span>
+          </p>
+        </div>
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-white px-3.5 py-2.5">
+          <p className="text-[11px] font-medium text-[var(--ink-muted)]">Naik HPP (+)</p>
+          <p className="mt-0.5 text-base font-bold text-[var(--danger-600)] tabular-nums">
+            {recapSummary.naikCount}{' '}
+            {recapSummary.maxNaikRp > 0 && (
+              <span className="text-xs font-medium text-[var(--ink-muted)]">
+                (maks +{formatNumber(recapSummary.maxNaikRp)})
+              </span>
+            )}
+          </p>
+        </div>
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-white px-3.5 py-2.5">
+          <p className="text-[11px] font-medium text-[var(--ink-muted)]">Turun HPP (-)</p>
+          <p className="mt-0.5 text-base font-bold text-[var(--brand-700)] tabular-nums">
+            {recapSummary.turunCount}{' '}
+            {recapSummary.maxTurunRp > 0 && (
+              <span className="text-xs font-medium text-[var(--ink-muted)]">
+                (maks -{formatNumber(recapSummary.maxTurunRp)})
+              </span>
+            )}
+          </p>
+        </div>
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-white px-3.5 py-2.5">
+          <p className="text-[11px] font-medium text-[var(--ink-muted)]">HPP Baru (dari 0)</p>
+          <p className="mt-0.5 text-base font-bold text-[var(--ink-primary)] tabular-nums">
+            {recapSummary.baruCount}
+          </p>
+        </div>
+      </div>
+
+      {/* Filter Status, Tipe Selisih & Periode Tanggal */}
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter status approval">
           {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as const).map((st) => (
             <button
@@ -199,19 +372,63 @@ export function AdminApprovalQueue({
           )}
         </div>
 
-        <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari kode, produk, faktur..."
-            aria-label="Cari pengajuan HPP"
-            className="min-h-9 w-full rounded-full border border-[var(--border-subtle)] bg-white pl-8 pr-3 text-xs focus:border-[var(--brand-600)] focus:outline-none"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filter tipe selisih HPP"
+            value={deltaFilter}
+            onChange={(e) => setDeltaFilter(e.target.value as 'ALL' | 'UP' | 'DOWN' | 'NEW')}
+            className="min-h-9 rounded-full border border-[var(--border-subtle)] bg-white px-3 text-xs font-medium text-[var(--ink-primary)]"
+          >
+            <option value="ALL">Semua Selisih</option>
+            <option value="UP">Naik HPP (+)</option>
+            <option value="DOWN">Turun HPP (-)</option>
+            <option value="NEW">HPP Baru (dari 0)</option>
+          </select>
+
+          <div className="flex items-center gap-1.5">
+            <input
+              type="date"
+              aria-label="Tanggal faktur mulai"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              className="min-h-9 rounded-full border border-[var(--border-subtle)] bg-white px-2.5 text-xs text-[var(--ink-primary)]"
+            />
+            <span className="text-xs text-[var(--ink-muted)]">–</span>
+            <input
+              type="date"
+              aria-label="Tanggal faktur sampai"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="min-h-9 rounded-full border border-[var(--border-subtle)] bg-white px-2.5 text-xs text-[var(--ink-primary)]"
+            />
+            {(dateFrom || dateTo) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDateFrom('');
+                  setDateTo('');
+                }}
+                className="text-[11px] font-semibold text-[var(--brand-700)] hover:underline"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+
+          <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari kode, produk, faktur..."
+              aria-label="Cari pengajuan HPP"
+              className="min-h-9 w-full rounded-full border border-[var(--border-subtle)] bg-white pl-8 pr-3 text-xs focus:border-[var(--brand-600)] focus:outline-none"
+            />
+          </div>
         </div>
       </div>
 
