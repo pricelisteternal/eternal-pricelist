@@ -282,8 +282,8 @@ export function PricelistCatalog({
               />
             </div>
 
-            <div className="flex items-stretch gap-2">
-              <div className="min-w-0 flex-1">
+            <div className="grid grid-cols-2 items-stretch gap-2">
+              <div className="min-w-0">
                 <label htmlFor={mobileCategoryId} className="visually-hidden">
                   Filter kategori produk
                 </label>
@@ -291,9 +291,9 @@ export function PricelistCatalog({
                   id={mobileCategoryId}
                   value={selectedCategory}
                   onChange={(e) => setSelectedCategory(e.target.value)}
-                  className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-2.5 py-2 text-xs font-semibold text-[var(--ink-primary)] focus:bg-white"
+                  className="min-h-10 w-full min-w-0 truncate rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-2.5 py-2 font-semibold text-[var(--ink-primary)] focus:bg-white"
                 >
-                  <option value="ALL">Kategori: Semua</option>
+                  <option value="ALL">Semua Kategori</option>
                   {payload.categories.map((cat) => (
                     <option key={cat.id} value={cat.id}>
                       {cat.name}
@@ -302,7 +302,7 @@ export function PricelistCatalog({
                 </select>
               </div>
 
-              <div className="flex min-h-10 flex-1 items-center justify-between gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-3 py-1.5 focus-within:border-[var(--brand-700)] focus-within:bg-white">
+              <div className="flex min-h-10 min-w-0 items-center justify-between gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-2.5 py-1.5 focus-within:border-[var(--brand-700)] focus-within:bg-white">
                 <label
                   htmlFor={simQtyId}
                   className="shrink-0 text-[11px] font-semibold text-[var(--ink-muted)]"
@@ -313,13 +313,14 @@ export function PricelistCatalog({
                   id={simQtyId}
                   type="text"
                   inputMode="numeric"
+                  size={1}
                   value={formatNumber(simQty)}
                   onFocus={(e) => {
                     if (simQty === 0) e.target.select();
                   }}
                   onChange={handleSimQtyChange}
                   placeholder="0"
-                  className="tabular-nums min-w-0 flex-1 bg-transparent text-right text-sm font-bold text-[var(--ink-primary)] focus:outline-none"
+                  className="tabular-nums min-w-0 w-full flex-1 bg-transparent text-right text-sm font-bold text-[var(--ink-primary)] focus:outline-none"
                 />
               </div>
             </div>
