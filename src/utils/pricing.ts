@@ -155,7 +155,7 @@ export function formatWhatsAppQuote(
     if (picked) {
       const total = picked.unitPrice * cleanQty;
       lines.push(`• Qty Order: ${formatNumber(cleanQty)} ${product.satuan}`);
-      lines.push(`• Harga Satuan: ${formatRupiah(picked.unitPrice)} / ${product.satuan} (Tier ${picked.tier.label})`);
+      lines.push(`• Harga Satuan: ${formatRupiah(picked.unitPrice)}`);
       lines.push(`• Estimasi Total: ${formatRupiah(total)}`);
       return lines.join('\n');
     }

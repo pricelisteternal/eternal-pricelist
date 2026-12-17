@@ -135,7 +135,8 @@ describe('pricing utilities', () => {
 
     const simQuote = formatWhatsAppQuote(product, 'SALES', 5000);
     expect(simQuote).toContain('Qty Order: 5.000 Pcs');
-    expect(simQuote).toContain('Harga Satuan: Rp 551 / Pcs (Tier 1.000 Pcs)');
+    expect(simQuote).toContain('Harga Satuan: Rp 551');
+    expect(simQuote).not.toContain('(Tier');
     expect(simQuote).toContain('Estimasi Total: Rp 2.755.000');
     expect(simQuote).not.toContain('Min. 1.000 Pcs:');
   });
