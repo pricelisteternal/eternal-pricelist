@@ -1,5 +1,5 @@
-import { useId, useMemo, useState } from 'react';
-import { Calculator, Check, Copy, Pencil, Search } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { Calculator, Check, ChevronRight, Copy, Pencil, Search, X } from 'lucide-react';
 import type { PricelistPayload, PricelistProduct } from '../types/pricing';
 import { fallbackPermissionsForRole } from '../services/pricelistService';
 import {
@@ -15,27 +15,91 @@ interface PricelistCatalogProps {
   onRequestHppEdit?: (product: PricelistProduct) => void;
 }
 
+const MOBILE_MQ = '(max-width: 639px)';
+
+function useIsMobile(): boolean {
+  const [isMobile, setIsMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia(MOBILE_MQ).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia(MOBILE_MQ);
+    const update = () => setIsMobile(mq.matches);
+    update();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', update);
+      return () => mq.removeEventListener('change', update);
+    }
+    mq.addListener(update);
+    return () => mq.removeListener(update);
+  }, []);
+
+  return isMobile;
+}
+
+function formatHppSourceLabel(source?: string | null): string | null {
+  if (!source) return null;
+  switch (source) {
+    case 'MANUAL':
+      return 'Input Manual';
+    case 'ACCURATE_API':
+      return 'Pembelian Accurate';
+    case 'EXCEL_IMPORT':
+    case 'ACCURATE_EXCEL':
+      return 'Import Excel';
+    case 'ACCURATE':
+      return 'Accurate';
+    default:
+      return source;
+  }
+}
+
+function getLowestSellPrice(
+  product: PricelistProduct,
+  canViewSales: boolean,
+  canViewCrm: boolean
+): number | null {
+  const vals = product.tiers
+    .map((t) => (canViewSales ? t.harga_sales : canViewCrm ? t.harga_crm : null))
+    .filter((v): v is number => v !== null && v > 0);
+  if (vals.length === 0) return null;
+  return Math.min(...vals);
+}
+
 export function PricelistCatalog({
   payload,
   onNotify,
   onRequestHppEdit,
 }: PricelistCatalogProps) {
+  const isMobile = useIsMobile();
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [onlyMissingHpp, setOnlyMissingHpp] = useState(false);
-  const [simQty, setSimQty] = useState<string>('0');
+  const [simQty, setSimQty] = useState<number>(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [popupProductId, setPopupProductId] = useState<string | null>(null);
 
   const searchInputId = useId();
   const simQtyId = useId();
+  const popupSimQtyId = useId();
+  const mobileCategoryId = useId();
   const tableCaptionId = useId();
+  const popupTitleId = useId();
+  const popupDialogRef = useRef<HTMLDialogElement>(null);
 
   const perms = payload.permissions ?? fallbackPermissionsForRole(payload.role);
   const canViewHpp = perms.can_view_hpp;
   const canEditHpp = perms.can_edit_hpp;
   const canViewCrm = perms.can_view_crm_price;
   const canViewSales = perms.can_view_sales_price;
-  const parsedSimQty = Math.max(0, Number(simQty) || 0);
+  const showDualChannels = canViewCrm && canViewSales;
+  const parsedSimQty = Math.max(0, simQty);
 
   const filteredProducts = useMemo(() => {
     const keywords = query.trim().toUpperCase().split(/\s+/).filter(Boolean);
@@ -47,6 +111,109 @@ export function PricelistCatalog({
       return keywords.every((kw) => haystack.includes(kw));
     });
   }, [payload.products, query, selectedCategory, canViewHpp, onlyMissingHpp]);
+
+  const activePopupProduct = useMemo(
+    () => (popupProductId ? payload.products.find((p) => p.id === popupProductId) ?? null : null),
+    [payload.products, popupProductId]
+  );
+
+  useEffect(() => {
+    if (!isMobile && popupProductId !== null) {
+      setPopupProductId(null);
+    }
+  }, [isMobile, popupProductId]);
+
+  useEffect(() => {
+    const dialog = popupDialogRef.current;
+    if (!dialog) return;
+
+    if (activePopupProduct && !dialog.open) {
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else dialog.setAttribute('open', '');
+    } else if (!activePopupProduct && dialog.open) {
+      if (typeof dialog.close === 'function') dialog.close();
+      else dialog.removeAttribute('open');
+    }
+  }, [activePopupProduct]);
+
+  useEffect(() => {
+    const dialog = popupDialogRef.current;
+    if (!dialog) return;
+
+    const handleClose = () => {
+      dialog.returnValue = '';
+      setPopupProductId(null);
+    };
+    dialog.addEventListener('close', handleClose);
+
+    // Fallback light-dismiss for browsers without native <dialog closedby="any"> (e.g. Safari)
+    let cleanupOutside: (() => void) | undefined;
+    if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
+      let pressedOutside = false;
+      const isOutside = (e: PointerEvent) => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      const onPointerDown = (e: PointerEvent) => {
+        pressedOutside = isOutside(e);
+      };
+      const onPointerUp = (e: PointerEvent) => {
+        if (pressedOutside && isOutside(e)) dialog.close();
+      };
+      dialog.addEventListener('pointerdown', onPointerDown);
+      dialog.addEventListener('pointerup', onPointerUp);
+      cleanupOutside = () => {
+        dialog.removeEventListener('pointerdown', onPointerDown);
+        dialog.removeEventListener('pointerup', onPointerUp);
+      };
+    }
+
+    return () => {
+      dialog.removeEventListener('close', handleClose);
+      cleanupOutside?.();
+    };
+  }, [isMobile]);
+
+  function handleSimQtyChange(e: ChangeEvent<HTMLInputElement>) {
+    const el = e.currentTarget;
+    const rawValue = el.value;
+    const selectionEnd = el.selectionStart ?? rawValue.length;
+    const digitsBeforeCursor = rawValue.slice(0, selectionEnd).replace(/[^0-9]/g, '').length;
+    const allDigits = rawValue.replace(/[^0-9]/g, '').slice(0, 9);
+    const nextQty = allDigits === '' ? 0 : Number(allDigits);
+    setSimQty(nextQty);
+
+    if (nextQty > 0 && typeof requestAnimationFrame === 'function') {
+      const nextFormatted = formatNumber(nextQty);
+      requestAnimationFrame(() => {
+        if (document.activeElement !== el) return;
+        let seenDigits = 0;
+        let pos = nextFormatted.length;
+        for (let i = 0; i < nextFormatted.length; i += 1) {
+          if (seenDigits === digitsBeforeCursor) {
+            pos = i;
+            break;
+          }
+          if (/[0-9]/.test(nextFormatted[i])) seenDigits += 1;
+        }
+        try {
+          el.setSelectionRange(pos, pos);
+        } catch {
+          // Ignore inputs that disallow selection range updates
+        }
+      });
+    }
+  }
+
+  function getSimulationSummary(product: PricelistProduct) {
+    if (parsedSimQty <= 0) {
+      return { crmPick: null, slsPick: null, singlePick: null };
+    }
+    const crmPick = canViewCrm ? pickTierForQty(product.tiers, parsedSimQty, 'CRM') : null;
+    const slsPick = canViewSales ? pickTierForQty(product.tiers, parsedSimQty, 'SALES') : null;
+    const singlePick = canViewCrm && !canViewSales ? crmPick : slsPick;
+    return { crmPick, slsPick, singlePick };
+  }
 
   async function handleCopyQuote(product: PricelistProduct, channel: 'CRM' | 'SALES') {
     const text = formatWhatsAppQuote(product, channel, parsedSimQty);
@@ -64,35 +231,38 @@ export function PricelistCatalog({
     }
   }
 
+  const catalogHeading =
+    canViewHpp && perms.can_manage_team
+      ? 'Daftar Harga 9 Tier'
+      : canViewHpp
+        ? `${perms.label} — Pricelist & HPP`
+        : canViewCrm && !canViewSales
+          ? 'Pricelist Resmi CRM'
+          : 'Pricelist Resmi Sales';
+
   return (
     <section aria-labelledby="catalog-heading" className="space-y-4">
-      <div className="apple-card flex flex-col gap-4 p-5 lg:flex-row lg:items-end lg:justify-between">
+      <div
+        className={`apple-card flex flex-col gap-3.5 ${
+          isMobile ? 'p-4' : 'p-5 lg:flex-row lg:items-end lg:justify-between'
+        }`}
+      >
         <div>
           <h2
             id="catalog-heading"
             className="text-xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]"
           >
-            {canViewHpp && perms.can_manage_team
-              ? 'Daftar Harga 9 Tier'
-              : canViewHpp
-                ? `${perms.label} — Pricelist & HPP`
-                : canViewCrm && !canViewSales
-                  ? 'Pricelist Resmi CRM'
-                  : 'Pricelist Resmi Sales'}
+            {catalogHeading}
           </h2>
           <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-            {filteredProducts.length} dari {payload.products.length} produk • 9 tier kuantitas
+            {formatNumber(filteredProducts.length)} dari {formatNumber(payload.products.length)} produk •{' '}
+            {formatNumber(payload.tiers.length)} tier kuantitas
           </p>
         </div>
 
-        <div role="search" className="flex w-full flex-col gap-3 sm:flex-row sm:items-end lg:w-auto">
-          <div className="w-full min-w-0 sm:min-w-60 sm:flex-1">
-            <label
-              htmlFor={searchInputId}
-              className="mb-1 block text-[11px] font-semibold text-[var(--ink-muted)]"
-            >
-              Cari Produk atau Kode Barang
-            </label>
+        {isMobile ? (
+          /* Mode 2 Mobile: Search + 1 baris sejajar (Dropdown Kategori + Simulasi Qty bertitik) */
+          <div role="search" className="space-y-2.5">
             <div className="relative">
               <Search
                 className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
@@ -101,6 +271,7 @@ export function PricelistCatalog({
               <input
                 id={searchInputId}
                 type="search"
+                aria-label="Cari Produk atau Kode Barang"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 autoCorrect="off"
@@ -110,79 +281,165 @@ export function PricelistCatalog({
                 className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] py-2 pr-3 pl-9 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:bg-white"
               />
             </div>
-          </div>
 
-          <div className="w-full sm:w-40">
-            <label
-              htmlFor={simQtyId}
-              className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-muted)]"
-            >
-              <Calculator className="h-3.5 w-3.5" aria-hidden="true" />
-              Simulasi Qty
-            </label>
-            <input
-              id={simQtyId}
-              type="text"
-              inputMode="numeric"
-              value={simQty}
-              onFocus={(e) => {
-                if (e.target.value === '0') e.target.select();
-              }}
-              onChange={(e) => {
-                const digits = e.target.value.replace(/[^0-9]/g, '');
-                setSimQty(digits === '' ? '0' : digits.replace(/^0+(?=\d)/, ''));
-              }}
-              placeholder="0"
-              className="tabular-nums min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-3 py-2 text-right text-sm font-semibold text-[var(--ink-primary)] focus:bg-white"
-            />
+            <div className="flex items-stretch gap-2">
+              <div className="min-w-0 flex-1">
+                <label htmlFor={mobileCategoryId} className="visually-hidden">
+                  Filter kategori produk
+                </label>
+                <select
+                  id={mobileCategoryId}
+                  value={selectedCategory}
+                  onChange={(e) => setSelectedCategory(e.target.value)}
+                  className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-2.5 py-2 text-xs font-semibold text-[var(--ink-primary)] focus:bg-white"
+                >
+                  <option value="ALL">Kategori: Semua</option>
+                  {payload.categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex min-h-10 flex-1 items-center justify-between gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-3 py-1.5 focus-within:border-[var(--brand-700)] focus-within:bg-white">
+                <label
+                  htmlFor={simQtyId}
+                  className="shrink-0 text-[11px] font-semibold text-[var(--ink-muted)]"
+                >
+                  Simulasi Qty
+                </label>
+                <input
+                  id={simQtyId}
+                  type="text"
+                  inputMode="numeric"
+                  value={formatNumber(simQty)}
+                  onFocus={(e) => {
+                    if (simQty === 0) e.target.select();
+                  }}
+                  onChange={handleSimQtyChange}
+                  placeholder="0"
+                  className="tabular-nums min-w-0 flex-1 bg-transparent text-right text-sm font-bold text-[var(--ink-primary)] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {canViewHpp && (
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2 text-xs font-medium text-[var(--ink-secondary)]">
+                <span>Tampilkan HPP Belum Diisi Saja</span>
+                <input
+                  type="checkbox"
+                  checked={onlyMissingHpp}
+                  onChange={(e) => setOnlyMissingHpp(e.target.checked)}
+                  className="h-4 w-4 accent-[var(--brand-700)]"
+                />
+              </label>
+            )}
           </div>
-        </div>
+        ) : (
+          /* Tablet & Laptop Controls */
+          <div role="search" className="flex w-full flex-col gap-3 sm:flex-row sm:items-end lg:w-auto">
+            <div className="w-full min-w-0 sm:min-w-60 sm:flex-1">
+              <label
+                htmlFor={searchInputId}
+                className="mb-1.5 block text-[11px] font-semibold text-[var(--ink-muted)]"
+              >
+                Cari Produk atau Kode Barang
+              </label>
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
+                  aria-hidden="true"
+                />
+                <input
+                  id={searchInputId}
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder="Cari nama produk atau kode"
+                  className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] py-2 pr-3 pl-9 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="w-full sm:w-44">
+              <label
+                htmlFor={simQtyId}
+                className="mb-1.5 flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-muted)]"
+              >
+                <Calculator className="h-3.5 w-3.5" aria-hidden="true" />
+                Simulasi Qty
+              </label>
+              <input
+                id={simQtyId}
+                type="text"
+                inputMode="numeric"
+                value={formatNumber(simQty)}
+                onFocus={(e) => {
+                  if (simQty === 0) e.target.select();
+                }}
+                onChange={handleSimQtyChange}
+                placeholder="0"
+                className="tabular-nums min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-3 py-2 text-right text-sm font-semibold text-[var(--ink-primary)] focus:bg-white"
+              />
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Filter Kategori */}
-      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter kategori produk">
-        <button
-          type="button"
-          onClick={() => setSelectedCategory('ALL')}
-          aria-pressed={selectedCategory === 'ALL'}
-          className={`min-h-8 rounded-full px-3.5 py-1 text-xs font-medium transition ${
-            selectedCategory === 'ALL'
-              ? 'bg-[var(--ink-primary)] text-white'
-              : 'border border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
-          }`}
+      {/* Filter Kategori Pills khusus Tablet & Laptop */}
+      {!isMobile && (
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label="Filter kategori produk"
         >
-          Semua
-        </button>
-        {payload.categories.map((cat) => (
           <button
-            key={cat.id}
             type="button"
-            onClick={() => setSelectedCategory(cat.id)}
-            aria-pressed={selectedCategory === cat.id}
+            onClick={() => setSelectedCategory('ALL')}
+            aria-pressed={selectedCategory === 'ALL'}
             className={`min-h-8 rounded-full px-3.5 py-1 text-xs font-medium transition ${
-              selectedCategory === cat.id
+              selectedCategory === 'ALL'
                 ? 'bg-[var(--ink-primary)] text-white'
                 : 'border border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
             }`}
           >
-            {cat.name}
+            Semua
           </button>
-        ))}
+          {payload.categories.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setSelectedCategory(cat.id)}
+              aria-pressed={selectedCategory === cat.id}
+              className={`min-h-8 rounded-full px-3.5 py-1 text-xs font-medium transition ${
+                selectedCategory === cat.id
+                  ? 'bg-[var(--ink-primary)] text-white'
+                  : 'border border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+              }`}
+            >
+              {cat.name}
+            </button>
+          ))}
 
-        {canViewHpp && (
-          <label className="ml-auto flex cursor-pointer items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1 text-xs font-medium text-[var(--ink-secondary)]">
-            <input
-              type="checkbox"
-              checked={onlyMissingHpp}
-              onChange={(e) => setOnlyMissingHpp(e.target.checked)}
-              className="h-3.5 w-3.5 accent-[var(--brand-700)]"
-            />
-            HPP Belum Diisi Saja
-          </label>
-        )}
-      </div>
+          {canViewHpp && (
+            <label className="ml-auto flex cursor-pointer items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-white px-3.5 py-1 text-xs font-medium text-[var(--ink-secondary)]">
+              <input
+                type="checkbox"
+                checked={onlyMissingHpp}
+                onChange={(e) => setOnlyMissingHpp(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[var(--brand-700)]"
+              />
+              HPP Belum Diisi Saja
+            </label>
+          )}
+        </div>
+      )}
 
-      {/* Tabel Semantik Pricelist */}
+      {/* Daftar Produk (Kosong / Mobile Ringkas / Tabel Tablet & Laptop) */}
       {filteredProducts.length === 0 ? (
         <div className="apple-card p-12 text-center">
           <p className="text-sm font-semibold text-[var(--ink-primary)]">
@@ -193,6 +450,105 @@ export function PricelistCatalog({
               ? 'Tambahkan produk lewat menu Master Produk atau tarik data lewat Import / Sync Accurate.'
               : 'Coba kata kunci lain atau pilih kategori Semua.'}
           </p>
+        </div>
+      ) : isMobile ? (
+        <div className="space-y-2" aria-label="Daftar produk ringkas mobile">
+          {filteredProducts.map((product) => {
+            const hppKosong = canViewHpp && (product.hpp_beli ?? 0) <= 0;
+            const hppSourceLabel = canViewHpp ? formatHppSourceLabel(product.hpp_source) : null;
+            const marketAdj = product.penyesuaian_pasar_rp ?? 0;
+            const { crmPick, slsPick, singlePick } = getSimulationSummary(product);
+            const minPrice = getLowestSellPrice(product, canViewSales, canViewCrm);
+
+            return (
+              <button
+                key={product.id}
+                type="button"
+                onClick={() => setPopupProductId(product.id)}
+                className="apple-card flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition active:scale-[0.99] hover:border-black/20"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="truncate text-sm font-bold text-[var(--ink-primary)]">
+                    {product.nama_produk}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--ink-muted)]">
+                    <span className="font-mono-code rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                      {product.kode_barang}
+                    </span>
+                    <span>{product.category_name}</span>
+                    {hppKosong && (
+                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-900">
+                        HPP Belum Diisi
+                      </span>
+                    )}
+                  </div>
+                  {canViewHpp && !hppKosong && (
+                    <div className="tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--ink-secondary)]">
+                      <span>
+                        Beli: <strong className="text-[var(--ink-primary)]">{formatNumber(product.hpp_beli)}</strong>
+                        {hppSourceLabel ? ` (${hppSourceLabel})` : ''}
+                      </span>
+                      {marketAdj !== 0 && (
+                        <span className="font-semibold text-amber-700">
+                          {marketAdj > 0 ? `+${formatNumber(marketAdj)}` : formatNumber(marketAdj)} pasar
+                        </span>
+                      )}
+                      <span>
+                        Efektif: <strong className="text-[var(--danger-600)]">{formatNumber(product.hpp_efektif)}</strong>
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="tabular-nums flex shrink-0 items-center gap-2 text-right">
+                  {parsedSimQty > 0 ? (
+                    showDualChannels ? (
+                      <div className="space-y-0.5 leading-tight">
+                        {crmPick && (
+                          <div className="text-xs font-bold text-blue-700">
+                            CRM: {formatRupiah(crmPick.unitPrice * parsedSimQty)}
+                          </div>
+                        )}
+                        {slsPick && (
+                          <div className="text-xs font-bold text-[var(--brand-700)]">
+                            SLS: {formatRupiah(slsPick.unitPrice * parsedSimQty)}
+                          </div>
+                        )}
+                        {(slsPick || crmPick) ? (
+                          <div className="text-[11px] text-[var(--ink-muted)]">
+                            Tier {(slsPick ?? crmPick)!.tier.label}
+                          </div>
+                        ) : (
+                          <div className="text-xs text-[var(--ink-muted)]">—</div>
+                        )}
+                      </div>
+                    ) : singlePick ? (
+                      <div className="leading-tight">
+                        <div className="text-xs font-bold text-[var(--brand-700)]">
+                          {formatRupiah(singlePick.unitPrice * parsedSimQty)}
+                        </div>
+                        <div className="text-[11px] text-[var(--ink-muted)]">
+                          @{formatNumber(singlePick.unitPrice)} ({singlePick.tier.label})
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-[var(--ink-muted)]">—</span>
+                    )
+                  ) : (
+                    <div className="leading-tight">
+                      <div className="text-xs font-semibold text-[var(--ink-primary)]">
+                        {minPrice !== null ? `Mulai ${formatRupiah(minPrice)}` : 'Belum diatur'}
+                      </div>
+                      <div className="text-[11px] font-semibold text-[var(--brand-700)]">
+                        Lihat 9 tier
+                      </div>
+                    </div>
+                  )}
+                  <ChevronRight className="h-4 w-4 text-[var(--ink-muted)]" aria-hidden="true" />
+                </div>
+              </button>
+            );
+          })}
         </div>
       ) : (
         <div
@@ -231,10 +587,8 @@ export function PricelistCatalog({
             <tbody>
               {filteredProducts.map((product) => {
                 const hppKosong = canViewHpp && (product.hpp_beli ?? 0) <= 0;
-                const estRole = canViewCrm && !canViewSales ? 'CRM' : 'SALES';
-                const simPick =
-                  parsedSimQty > 0 ? pickTierForQty(product.tiers, parsedSimQty, estRole) : null;
-                const simTotal = simPick && parsedSimQty > 0 ? simPick.unitPrice * parsedSimQty : null;
+                const hppSourceLabel = canViewHpp ? formatHppSourceLabel(product.hpp_source) : null;
+                const { crmPick, slsPick, singlePick } = getSimulationSummary(product);
                 const marketAdj = product.penyesuaian_pasar_rp ?? 0;
 
                 return (
@@ -262,6 +616,11 @@ export function PricelistCatalog({
                       <>
                         <td data-label="HPP Beli" className="font-semibold text-[var(--ink-primary)]">
                           <div>{formatNumber(product.hpp_beli)}</div>
+                          {!hppKosong && hppSourceLabel && (
+                            <div className="text-[10px] font-medium text-[var(--ink-muted)]">
+                              {hppSourceLabel}
+                            </div>
+                          )}
                           {marketAdj !== 0 && (
                             <div className="text-[10px] font-bold text-amber-700">
                               {marketAdj > 0 ? `+${formatNumber(marketAdj)}` : formatNumber(marketAdj)} pasar
@@ -284,7 +643,7 @@ export function PricelistCatalog({
                     )}
 
                     {product.tiers.map((tier) => {
-                      if (canViewHpp || (canViewCrm && canViewSales)) {
+                      if (canViewHpp || showDualChannels) {
                         const unsetMargin = tier.margin_rp === null;
                         return (
                           <td key={tier.tier_id} data-label={tier.label}>
@@ -293,7 +652,9 @@ export function PricelistCatalog({
                                 Belum diatur
                               </span>
                             ) : (product.hpp_beli ?? 0) + marketAdj <= 0 ? (
-                              <span className="text-xs text-[var(--ink-muted)]">+{formatNumber(tier.margin_rp)}</span>
+                              <span className="text-xs text-[var(--ink-muted)]">
+                                +{formatNumber(tier.margin_rp)}
+                              </span>
                             ) : (
                               <div className="flex flex-col items-end leading-tight">
                                 {canViewCrm && (
@@ -330,15 +691,41 @@ export function PricelistCatalog({
                     })}
 
                     <td data-label={parsedSimQty > 0 ? `Estimasi (${formatNumber(parsedSimQty)})` : 'Estimasi'}>
-                      {simPick && simTotal !== null ? (
-                        <div className="flex flex-col items-end leading-tight">
-                          <span className="font-bold text-[var(--brand-700)]">
-                            {formatRupiah(simTotal)}
-                          </span>
-                          <span className="text-[11px] text-[var(--ink-muted)]">
-                            @{formatNumber(simPick.unitPrice)} ({simPick.tier.label})
-                          </span>
-                        </div>
+                      {parsedSimQty > 0 ? (
+                        showDualChannels ? (
+                          crmPick || slsPick ? (
+                            <div className="flex flex-col items-end gap-0.5 leading-tight">
+                              {crmPick && (
+                                <span className="text-xs font-bold text-blue-700">
+                                  CRM: {formatRupiah(crmPick.unitPrice * parsedSimQty)} (@
+                                  {formatNumber(crmPick.unitPrice)})
+                                </span>
+                              )}
+                              {slsPick && (
+                                <span className="text-xs font-bold text-[var(--brand-700)]">
+                                  SLS: {formatRupiah(slsPick.unitPrice * parsedSimQty)} (@
+                                  {formatNumber(slsPick.unitPrice)})
+                                </span>
+                              )}
+                              <span className="text-[10px] text-[var(--ink-muted)]">
+                                Tier {(slsPick ?? crmPick)!.tier.label}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-[var(--ink-muted)]">—</span>
+                          )
+                        ) : singlePick ? (
+                          <div className="flex flex-col items-end leading-tight">
+                            <span className="font-bold text-[var(--brand-700)]">
+                              {formatRupiah(singlePick.unitPrice * parsedSimQty)}
+                            </span>
+                            <span className="text-[11px] text-[var(--ink-muted)]">
+                              @{formatNumber(singlePick.unitPrice)} ({singlePick.tier.label})
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-[var(--ink-muted)]">—</span>
+                        )
                       ) : (
                         <span className="text-xs text-[var(--ink-muted)]">—</span>
                       )}
@@ -346,7 +733,7 @@ export function PricelistCatalog({
 
                     <td data-label="Aksi">
                       <div className="flex items-center justify-end gap-1.5">
-                        {canViewCrm && canViewSales ? (
+                        {showDualChannels ? (
                           <>
                             <button
                               type="button"
@@ -417,6 +804,352 @@ export function PricelistCatalog({
             </tbody>
           </table>
         </div>
+      )}
+
+      {/* Popup Rincian 9 Tier khusus Mobile (< 640px) */}
+      {isMobile && (
+        <dialog
+          ref={popupDialogRef}
+          aria-labelledby={popupTitleId}
+          {...({ closedby: 'any' } as Record<string, string>)}
+        >
+          {activePopupProduct && (() => {
+            const p = activePopupProduct;
+            const hppKosong = canViewHpp && (p.hpp_beli ?? 0) <= 0;
+            const hppSourceLabel = canViewHpp ? formatHppSourceLabel(p.hpp_source) : null;
+            const marketAdj = p.penyesuaian_pasar_rp ?? 0;
+            const { crmPick, slsPick, singlePick } = getSimulationSummary(p);
+            const activeMinQty = (slsPick ?? crmPick ?? singlePick)?.tier.min_qty ?? null;
+
+            return (
+              <div className="p-4 space-y-3.5">
+                {/* Popup Header */}
+                <div className="flex items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+                  <div className="min-w-0">
+                    <h2
+                      id={popupTitleId}
+                      className="text-base font-bold leading-snug text-[var(--ink-primary)]"
+                    >
+                      {p.nama_produk}
+                    </h2>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[var(--ink-muted)]">
+                      <span className="font-mono-code rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                        {p.kode_barang}
+                      </span>
+                      <span>{p.category_name}</span>
+                      {hppKosong && (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-900">
+                          HPP Belum Diisi
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPopupProductId(null)}
+                    aria-label="Tutup rincian produk"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-track)]"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+
+                {/* Strip HPP Lengkap (HPP Asli Pembelian/Manual, Pasar, Ongkir, HPP Efektif) untuk Admin & Kepala Penjualan */}
+                {canViewHpp && (
+                  <div className="tabular-nums rounded-2xl border border-amber-200 bg-[var(--warn-50)] px-3 py-2.5 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[var(--warn-700)]">Rincian HPP</span>
+                      {!hppKosong && hppSourceLabel && (
+                        <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-secondary)] border border-amber-200">
+                          Sumber: {hppSourceLabel}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <div className="text-[11px] text-[var(--ink-muted)]">HPP Beli</div>
+                        <div className="font-bold text-[var(--ink-primary)]">
+                          {formatNumber(p.hpp_beli)}
+                        </div>
+                        {marketAdj !== 0 && (
+                          <div className="text-[10px] font-bold text-amber-700">
+                            {marketAdj > 0 ? `+${formatNumber(marketAdj)}` : formatNumber(marketAdj)} pasar
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-[var(--ink-muted)]">Ongkir</div>
+                        <div className="font-bold text-[var(--ink-primary)]">
+                          +{formatNumber(p.ongkir_efektif_rp)}
+                        </div>
+                        {p.ongkir_override_rp !== null && (
+                          <div className="text-[10px] font-semibold text-amber-700">Khusus</div>
+                        )}
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-[var(--ink-muted)]">HPP Efektif</div>
+                        <div className="font-bold text-[var(--danger-600)]">
+                          {formatNumber(p.hpp_efektif)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Box Simulasi Qty di dalam Popup (Sinkron & Bertitik) */}
+                <div className="tabular-nums rounded-2xl border border-emerald-700/20 bg-[var(--brand-50)] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor={popupSimQtyId}
+                      className="text-xs font-bold text-[var(--brand-700)]"
+                    >
+                      Simulasi Qty ({p.satuan})
+                    </label>
+                    <input
+                      id={popupSimQtyId}
+                      type="text"
+                      inputMode="numeric"
+                      value={formatNumber(simQty)}
+                      onFocus={(e) => {
+                        if (simQty === 0) e.target.select();
+                      }}
+                      onChange={handleSimQtyChange}
+                      placeholder="0"
+                      className="tabular-nums w-32 rounded-xl border border-emerald-700/30 bg-white px-2.5 py-1.5 text-right text-sm font-bold text-[var(--ink-primary)]"
+                    />
+                  </div>
+
+                  {parsedSimQty > 0 ? (
+                    showDualChannels ? (
+                      crmPick || slsPick ? (
+                        <div className="space-y-2 border-t border-emerald-700/15 pt-2">
+                          <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--ink-secondary)]">
+                            <span>Tier {(slsPick ?? crmPick)!.tier.label}</span>
+                            <span>{formatNumber(parsedSimQty)} {p.satuan}</span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="rounded-xl border border-blue-200 bg-white px-2.5 py-2">
+                              <div className="text-[11px] font-semibold text-blue-700">Harga CRM</div>
+                              {crmPick ? (
+                                <>
+                                  <div className="text-sm font-bold text-blue-700">
+                                    {formatRupiah(crmPick.unitPrice * parsedSimQty)}
+                                  </div>
+                                  <div className="text-[11px] text-[var(--ink-muted)]">
+                                    @{formatNumber(crmPick.unitPrice)} / {p.satuan}
+                                  </div>
+                                </>
+                              ) : (
+                                <div className="text-xs text-[var(--ink-muted)]">—</div>
+                              )}
+                            </div>
+                            <div className="rounded-xl border border-emerald-200 bg-white px-2.5 py-2">
+                              <div className="text-[11px] font-semibold text-[var(--brand-700)]">
+                                Harga Sales
+                              </div>
+                              {slsPick ? (
+                                <>
+                                  <div className="text-sm font-bold text-[var(--brand-700)]">
+                                    {formatRupiah(slsPick.unitPrice * parsedSimQty)}
+                                  </div>
+                                  <div className="text-[11px] text-[var(--ink-muted)]">
+                                    @{formatNumber(slsPick.unitPrice)} / {p.satuan}
+                                  </div>
+                                </>
+                              ) : (
+                                <div className="text-xs text-[var(--ink-muted)]">—</div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="border-t border-emerald-700/15 pt-2 text-xs text-[var(--ink-muted)]">
+                          Harga belum tersedia (HPP belum diisi)
+                        </div>
+                      )
+                    ) : singlePick ? (
+                      <div className="flex items-center justify-between border-t border-emerald-700/15 pt-2 text-xs">
+                        <div>
+                          <div className="font-semibold text-[var(--ink-primary)]">
+                            Tier {singlePick.tier.label}
+                          </div>
+                          <div className="text-[var(--ink-muted)]">
+                            @{formatNumber(singlePick.unitPrice)} / {p.satuan}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-sm font-bold text-[var(--brand-700)]">
+                            {formatRupiah(singlePick.unitPrice * parsedSimQty)}
+                          </div>
+                          <div className="text-[11px] text-[var(--ink-muted)]">
+                            {formatNumber(parsedSimQty)} {p.satuan}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="border-t border-emerald-700/15 pt-2 text-xs text-[var(--ink-muted)]">
+                        Harga belum tersedia
+                      </div>
+                    )
+                  ) : (
+                    <div className="border-t border-emerald-700/15 pt-2 text-xs text-[var(--brand-700)]">
+                      Isi Qty atau tap salah satu tier di bawah
+                    </div>
+                  )}
+                </div>
+
+                {/* Grid 9 Tier Ringkas */}
+                <div className="tabular-nums">
+                  <div className="mb-1.5 flex items-center justify-between text-xs text-[var(--ink-muted)]">
+                    <span className="font-semibold">Daftar Harga {p.tiers.length} Tier</span>
+                    <span>Tap tier untuk simulasi cepat</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {p.tiers.map((tier) => {
+                      const isActive = activeMinQty !== null && activeMinQty === tier.min_qty;
+                      const unsetMargin = tier.margin_rp === null;
+                      const hppZero = (p.hpp_beli ?? 0) + marketAdj <= 0;
+
+                      return (
+                        <button
+                          key={tier.tier_id}
+                          type="button"
+                          onClick={() => setSimQty(tier.min_qty)}
+                          className={`rounded-xl border p-2 text-left transition ${
+                            isActive
+                              ? 'border-[var(--brand-700)] bg-[var(--brand-50)] ring-1 ring-[var(--brand-700)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-page)] hover:bg-[var(--bg-subtle)]'
+                          }`}
+                        >
+                          <div
+                            className={`text-[11px] font-semibold ${
+                              isActive ? 'text-[var(--brand-700)]' : 'text-[var(--ink-muted)]'
+                            }`}
+                          >
+                            {tier.label}
+                          </div>
+                          {canViewHpp || showDualChannels ? (
+                            unsetMargin ? (
+                              <div className="text-[11px] text-[var(--ink-muted)]">Belum diatur</div>
+                            ) : hppZero ? (
+                              <div className="text-xs font-semibold text-[var(--ink-muted)]">
+                                +{formatNumber(tier.margin_rp)}
+                              </div>
+                            ) : (
+                              <div className="mt-0.5 space-y-0.5 leading-tight">
+                                {canViewCrm && (
+                                  <div className="text-xs font-bold text-blue-700">
+                                    C: {formatNumber(tier.harga_crm)}
+                                  </div>
+                                )}
+                                {canViewSales && (
+                                  <div className="text-xs font-bold text-[var(--brand-700)]">
+                                    S: {formatNumber(tier.harga_sales)}
+                                  </div>
+                                )}
+                                {canViewHpp && (
+                                  <div className="text-[10px] text-[var(--ink-muted)]">
+                                    Mrg +{formatNumber(tier.margin_rp)}
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          ) : (
+                            <div className="mt-0.5 text-xs font-bold text-[var(--ink-primary)]">
+                              {(() => {
+                                const price = canViewCrm
+                                  ? tier.harga_crm
+                                  : canViewSales
+                                    ? tier.harga_sales
+                                    : null;
+                                return price !== null ? formatRupiah(price) : '—';
+                              })()}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Tombol Aksi di Footer Popup */}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {showDualChannels ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyQuote(p, 'SALES')}
+                        className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--brand-700)] px-3 py-2 text-xs font-bold text-white hover:bg-[var(--brand-600)]"
+                      >
+                        {copiedId === `${p.id}-SALES` ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            SLS Tersalin
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                            Salin SLS
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyQuote(p, 'CRM')}
+                        className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100"
+                      >
+                        {copiedId === `${p.id}-CRM` ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            CRM Tersalin
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                            Salin CRM
+                          </>
+                        )}
+                      </button>
+                      {canEditHpp && onRequestHppEdit && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPopupProductId(null);
+                            onRequestHppEdit(p);
+                          }}
+                          className="inline-flex min-h-10 items-center justify-center gap-1 rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2 text-xs font-bold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          Edit
+                        </button>
+                      )}
+                    </>
+                  ) : canViewCrm || canViewSales ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyQuote(p, canViewCrm && !canViewSales ? 'CRM' : 'SALES')
+                      }
+                      className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--brand-700)] px-3 py-2 text-xs font-bold text-white hover:bg-[var(--brand-600)]"
+                    >
+                      {copiedId === `${p.id}-${canViewCrm && !canViewSales ? 'CRM' : 'SALES'}` ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          Tersalin
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                          Salin WA
+                        </>
+                      )}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })()}
+        </dialog>
       )}
     </section>
   );

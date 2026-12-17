@@ -220,6 +220,15 @@ dialog.drawer-dialog:modal {
 
 /* Responsive card transformation for compact mobile viewports */
 @media (max-width: 639px) {
+  .table-wrapper {
+    overflow: visible;
+    max-block-size: none;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
   .pricelist-table.adaptive-mobile,
   .pricelist-table.adaptive-mobile thead,
   .pricelist-table.adaptive-mobile tbody,

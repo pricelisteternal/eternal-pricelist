@@ -259,4 +259,85 @@ describe('Role-based access control & approval workflow', () => {
       expect(screen.getByText(/Role "Purchasing" berhasil ditambahkan\./i)).toBeInTheDocument();
     });
   }, 40000);
+
+  it('formats Simulasi Qty with dot separators and shows dual CRM + SLS simulation & HPP source on desktop', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const usernameInput = await screen.findByLabelText(/Username atau Email/i);
+    await user.type(usernameInput, 'kepala');
+    await user.type(screen.getByLabelText(/^Password$/i), '123456');
+    await user.click(screen.getByRole('button', { name: /^Masuk$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Kepala Penjualan — Pricelist & HPP/i })).toBeInTheDocument();
+    });
+
+    expect(screen.getAllByText('Input Manual').length).toBeGreaterThan(0);
+
+    const qtyInput = screen.getByLabelText(/Simulasi Qty/i) as HTMLInputElement;
+    await user.clear(qtyInput);
+    await user.type(qtyInput, '5000');
+
+    expect(qtyInput.value).toBe('5.000');
+    expect(screen.getByText(/Estimasi \(5\.000 pcs\)/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/CRM: Rp 2\.375\.000 \(@475\)/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/SLS: Rp 2\.400\.000 \(@480\)/i).length).toBeGreaterThan(0);
+  }, 15000);
+
+  it('uses Mode 2 category dropdown, compact cards, and synced 9-tier popup on mobile (< 640px)', async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(max-width: 639px)',
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      const user = userEvent.setup();
+      render(<App />);
+
+      const usernameInput = await screen.findByLabelText(/Username atau Email/i);
+      await user.type(usernameInput, 'kepala');
+      await user.type(screen.getByLabelText(/^Password$/i), '123456');
+      await user.click(screen.getByRole('button', { name: /^Masuk$/i }));
+
+      await waitFor(() => {
+        expect(screen.getByRole('heading', { name: /Kepala Penjualan — Pricelist & HPP/i })).toBeInTheDocument();
+      });
+
+      // Mode 2: Category dropdown instead of pill buttons & no table rendered initially
+      expect(screen.getByLabelText(/Filter kategori produk/i)).toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: /Filter kategori produk/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('table')).not.toBeInTheDocument();
+
+      const topQty = screen.getByLabelText(/Simulasi Qty/i) as HTMLInputElement;
+      await user.clear(topQty);
+      await user.type(topQty, '5000');
+      expect(topQty.value).toBe('5.000');
+
+      // Click compact card to open 9-tier popup
+      await user.click(screen.getByRole('button', { name: /Contoh Cup 10 oz Oval/i }));
+
+      const popupQty = await screen.findByLabelText(/Simulasi Qty \(Pcs\)/i) as HTMLInputElement;
+      expect(popupQty.value).toBe('5.000');
+      expect(screen.getByText(/Sumber: Input Manual/i)).toBeInTheDocument();
+      expect(screen.getByText(/Harga CRM/i)).toBeInTheDocument();
+      expect(screen.getByText(/Harga Sales/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Salin SLS/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Salin CRM/i })).toBeInTheDocument();
+
+      // Tap another tier tile inside popup -> syncs dot-formatted qty back to top input
+      await user.click(screen.getByRole('button', { name: /10\.000 Pcs/i }));
+      expect(popupQty.value).toBe('10.000');
+      expect(topQty.value).toBe('10.000');
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  }, 15000);
 });
