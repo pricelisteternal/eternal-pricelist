@@ -1041,8 +1041,27 @@ export async function createTeamMember(params: {
     },
   });
 
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(await extractInvokeErrorMessage(error));
   if (data?.error) throw new Error(String(data.error));
+}
+
+async function extractInvokeErrorMessage(error: {
+  message: string;
+  context?: unknown;
+}): Promise<string> {
+  try {
+    const ctx = error.context as
+      | { json?: () => Promise<{ error?: unknown; message?: unknown }>; clone?: () => Response }
+      | undefined;
+    if (ctx && typeof ctx.json === 'function') {
+      const body = await (typeof ctx.clone === 'function' ? ctx.clone().json() : ctx.json());
+      if (body?.error) return String(body.error);
+      if (body?.message) return String(body.message);
+    }
+  } catch {
+    // Abaikan jika context bukan JSON
+  }
+  return error.message;
 }
 
 // ============================================================================
@@ -1184,7 +1203,7 @@ export async function syncAccurateCategories(): Promise<{ dbName: string; totalC
   const { data, error } = await supabase.functions.invoke('sync-accurate', {
     body: { action: 'sync_categories' },
   });
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(await extractInvokeErrorMessage(error));
   if (data?.error) throw new Error(String(data.error));
   return {
     dbName: String(data.dbName ?? 'Accurate DB'),
@@ -1202,7 +1221,7 @@ export async function previewAccurateSync(params: {
   const { data, error } = await supabase.functions.invoke('sync-accurate', {
     body: { action: 'preview_sync', ...params },
   });
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(await extractInvokeErrorMessage(error));
   if (data?.error) throw new Error(String(data.error));
   return data as AccurateSyncPreview;
 }
@@ -1218,7 +1237,7 @@ export async function applyAccurateSync(params: {
   const { data, error } = await supabase.functions.invoke('sync-accurate', {
     body: { action: 'apply_sync', ...params },
   });
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(await extractInvokeErrorMessage(error));
   if (data?.error) throw new Error(String(data.error));
   return {
     insertedProducts: Number(data.insertedProducts ?? 0),
@@ -1272,6 +1291,6 @@ export async function updateTeamMember(params: {
     },
   });
 
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(await extractInvokeErrorMessage(error));
   if (data?.error) throw new Error(String(data.error));
 }

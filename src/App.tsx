@@ -33,7 +33,7 @@ import {
   fetchTeamProfiles,
   signOut,
 } from './services/pricelistService';
-import { isSupabaseConfigured } from './lib/supabase';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { LoginView } from './components/LoginView';
 import { PricelistCatalog } from './components/PricelistCatalog';
 
@@ -136,6 +136,9 @@ export function App() {
     }
   }, []);
 
+  const profileIdRef = useRef<string | null>(null);
+  profileIdRef.current = profile?.id ?? null;
+
   useEffect(() => {
     let mounted = true;
     checkCurrentSession()
@@ -150,8 +153,53 @@ export function App() {
       .finally(() => {
         if (mounted) setBooting(false);
       });
+
+    if (!isSupabaseConfigured || !supabase) {
+      return () => {
+        mounted = false;
+      };
+    }
+
+    const syncSessionFromStorage = async (nextUserId?: string | null) => {
+      if (!mounted) return;
+      if (nextUserId === undefined || nextUserId !== profileIdRef.current) {
+        const res = await checkCurrentSession();
+        if (!mounted) return;
+        if ((res.profile?.id ?? null) !== profileIdRef.current) {
+          setProfile(res.profile);
+          setAuthRejectMsg(res.rejectedReason);
+          setActiveTab('catalog');
+          if (res.profile) {
+            void loadWorkspaceData(res.profile);
+          } else {
+            setPayload(null);
+            setRequests([]);
+            setTeamProfiles([]);
+            setBranches([]);
+          }
+        }
+      }
+    };
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') {
+        void syncSessionFromStorage(null);
+      } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        void syncSessionFromStorage(session?.user?.id ?? null);
+      }
+    });
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key && e.key.includes('auth-token')) {
+        void syncSessionFromStorage();
+      }
+    };
+    window.addEventListener('storage', onStorage);
+
     return () => {
       mounted = false;
+      authSub.subscription.unsubscribe();
+      window.removeEventListener('storage', onStorage);
     };
   }, [loadWorkspaceData]);
 
