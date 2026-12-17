@@ -125,10 +125,13 @@ export function pickTierForQty(
 
 /**
  * Menghasilkan teks daftar harga rapi untuk langsung disalin ke WhatsApp.
+ * Bila `simQty > 0`, hanya menyalin rincian harga sesuai jumlah Simulasi Qty tersebut.
+ * Bila `simQty` kosong atau 0, menyalin seluruh daftar tier harga yang tersedia.
  */
 export function formatWhatsAppQuote(
   product: PricelistProduct,
-  channel: 'CRM' | 'SALES'
+  channel: 'CRM' | 'SALES',
+  simQty?: number
 ): string {
   const lines: string[] = [
     `*${product.nama_produk}* (${product.category_name})`,
@@ -143,11 +146,24 @@ export function formatWhatsAppQuote(
 
   if (validTiers.length === 0) {
     lines.push('Harga belum tersedia — hubungi Administrator.');
-  } else {
-    for (const t of validTiers) {
-      const val = channel === 'CRM' ? t.harga_crm : t.harga_sales;
-      lines.push(`• Min. ${t.label}: ${formatRupiah(val)} / ${product.satuan}`);
+    return lines.join('\n');
+  }
+
+  const cleanQty = typeof simQty === 'number' && Number.isFinite(simQty) ? Math.floor(simQty) : 0;
+  if (cleanQty > 0) {
+    const picked = pickTierForQty(product.tiers, cleanQty, channel);
+    if (picked) {
+      const total = picked.unitPrice * cleanQty;
+      lines.push(`• Qty Order: ${formatNumber(cleanQty)} ${product.satuan}`);
+      lines.push(`• Harga Satuan: ${formatRupiah(picked.unitPrice)} / ${product.satuan} (Tier ${picked.tier.label})`);
+      lines.push(`• Estimasi Total: ${formatRupiah(total)}`);
+      return lines.join('\n');
     }
+  }
+
+  for (const t of validTiers) {
+    const val = channel === 'CRM' ? t.harga_crm : t.harga_sales;
+    lines.push(`• Min. ${t.label}: ${formatRupiah(val)} / ${product.satuan}`);
   }
 
   return lines.join('\n');

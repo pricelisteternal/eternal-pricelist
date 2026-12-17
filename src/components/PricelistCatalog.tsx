@@ -23,7 +23,7 @@ export function PricelistCatalog({
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [onlyMissingHpp, setOnlyMissingHpp] = useState(false);
-  const [simQty, setSimQty] = useState<string>('1000');
+  const [simQty, setSimQty] = useState<string>('0');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const searchInputId = useId();
@@ -35,7 +35,7 @@ export function PricelistCatalog({
   const canEditHpp = perms.can_edit_hpp;
   const canViewCrm = perms.can_view_crm_price;
   const canViewSales = perms.can_view_sales_price;
-  const parsedSimQty = Math.max(1, Number(simQty) || 0);
+  const parsedSimQty = Math.max(0, Number(simQty) || 0);
 
   const filteredProducts = useMemo(() => {
     const keywords = query.trim().toUpperCase().split(/\s+/).filter(Boolean);
@@ -49,11 +49,15 @@ export function PricelistCatalog({
   }, [payload.products, query, selectedCategory, canViewHpp, onlyMissingHpp]);
 
   async function handleCopyQuote(product: PricelistProduct, channel: 'CRM' | 'SALES') {
-    const text = formatWhatsAppQuote(product, channel);
+    const text = formatWhatsAppQuote(product, channel, parsedSimQty);
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(`${product.id}-${channel}`);
-      onNotify(`Daftar harga ${product.nama_produk} (${channel}) disalin.`);
+      onNotify(
+        parsedSimQty > 0
+          ? `Penawaran ${product.nama_produk} (${formatNumber(parsedSimQty)} ${product.satuan} • ${channel}) disalin.`
+          : `Daftar harga ${product.nama_produk} (${channel}) disalin.`
+      );
       setTimeout(() => setCopiedId(null), 1800);
     } catch {
       onNotify('Gagal menyalin ke clipboard — izinkan akses clipboard di browser.');
@@ -121,8 +125,14 @@ export function PricelistCatalog({
               type="text"
               inputMode="numeric"
               value={simQty}
-              onChange={(e) => setSimQty(e.target.value.replace(/[^0-9]/g, ''))}
-              placeholder="1000"
+              onFocus={(e) => {
+                if (e.target.value === '0') e.target.select();
+              }}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/[^0-9]/g, '');
+                setSimQty(digits === '' ? '0' : digits.replace(/^0+(?=\d)/, ''));
+              }}
+              placeholder="0"
               className="tabular-nums min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-3 py-2 text-right text-sm font-semibold text-[var(--ink-primary)] focus:bg-white"
             />
           </div>
@@ -210,7 +220,9 @@ export function PricelistCatalog({
                     {tier.label}
                   </th>
                 ))}
-                <th scope="col">Estimasi ({formatNumber(parsedSimQty)} pcs)</th>
+                <th scope="col">
+                  {parsedSimQty > 0 ? `Estimasi (${formatNumber(parsedSimQty)} pcs)` : 'Estimasi'}
+                </th>
                 <th scope="col" className="text-center">
                   Aksi
                 </th>
@@ -220,8 +232,9 @@ export function PricelistCatalog({
               {filteredProducts.map((product) => {
                 const hppKosong = canViewHpp && (product.hpp_beli ?? 0) <= 0;
                 const estRole = canViewCrm && !canViewSales ? 'CRM' : 'SALES';
-                const simPick = pickTierForQty(product.tiers, parsedSimQty, estRole);
-                const simTotal = simPick ? simPick.unitPrice * parsedSimQty : null;
+                const simPick =
+                  parsedSimQty > 0 ? pickTierForQty(product.tiers, parsedSimQty, estRole) : null;
+                const simTotal = simPick && parsedSimQty > 0 ? simPick.unitPrice * parsedSimQty : null;
                 const marketAdj = product.penyesuaian_pasar_rp ?? 0;
 
                 return (
@@ -316,7 +329,7 @@ export function PricelistCatalog({
                       );
                     })}
 
-                    <td data-label={`Estimasi (${formatNumber(parsedSimQty)})`}>
+                    <td data-label={parsedSimQty > 0 ? `Estimasi (${formatNumber(parsedSimQty)})` : 'Estimasi'}>
                       {simPick && simTotal !== null ? (
                         <div className="flex flex-col items-end leading-tight">
                           <span className="font-bold text-[var(--brand-700)]">
