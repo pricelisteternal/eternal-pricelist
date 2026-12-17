@@ -46,7 +46,9 @@ describe('Role-based access control & approval workflow', () => {
 
     expect(screen.queryByText(/HPP Beli/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Approval Harga/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Setting Margin/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Master Produk/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Setting Produk/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Setting Margin/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/CRM:/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Contoh Standing Pouch/i)).not.toBeInTheDocument();
     expect(
@@ -175,7 +177,7 @@ describe('Role-based access control & approval workflow', () => {
     expect(screen.getByText(/Google: boss@gmail\.com/i)).toBeInTheDocument();
   }, 40000);
 
-  it('allows KEPALA_PENJUALAN to view HPP, CRM, and Sales read-only without edit/Admin access', async () => {
+  it('allows KEPALA_PENJUALAN to view HPP, CRM, Sales and open Setting Produk + Setting Margin without Approval/Sync/Team', async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -192,10 +194,22 @@ describe('Role-based access control & approval workflow', () => {
     expect(screen.getByText(/HPP Efektif/i)).toBeInTheDocument();
     expect(screen.getAllByText(/CRM:/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/SLS:/i).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: /Master Produk/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Setting Margin/i })).not.toBeInTheDocument();
-    expect(screen.queryByTitle(/Edit produk & HPP/i)).not.toBeInTheDocument();
-  });
+    expect(screen.getByRole('button', { name: /Setting Produk/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Setting Margin & %/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Approval Harga/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Import \/ Sync Accurate/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Kelola Tim & Cabang/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Setting Margin & %/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 2, name: /Setting Margin, Ongkir & Persentase/i })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Setting Produk/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 2, name: /Master Produk & HPP Manual/i })).toBeInTheDocument();
+    });
+  }, 15000);
 
   it('lets ADMINISTRATOR directly edit HPP manual & Penyesuaian Pasar in Master Produk and add custom Role', async () => {
     const user = userEvent.setup();

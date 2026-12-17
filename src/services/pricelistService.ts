@@ -34,10 +34,10 @@ const DEFAULT_ROLE_PERMISSIONS: Record<string, RolePermissions> = {
     code: 'KEPALA_PENJUALAN',
     label: 'Kepala Penjualan',
     can_view_hpp: true,
-    can_edit_hpp: false,
+    can_edit_hpp: true,
     can_view_crm_price: true,
     can_view_sales_price: true,
-    can_manage_margins: false,
+    can_manage_margins: true,
     can_manage_team: false,
   },
   CRM: {

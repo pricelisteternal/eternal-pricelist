@@ -108,9 +108,10 @@ export function App() {
     setDataError(null);
     try {
       const perms = userProfile.permissions ?? fallbackPermissionsForRole(userProfile.role);
-      const canManageAdmin = Boolean(perms.can_edit_hpp && perms.can_manage_team);
+      const canManageTeam = Boolean(perms.can_manage_team);
+      const canManageProducts = Boolean(perms.can_edit_hpp);
 
-      if (canManageAdmin) {
+      if (canManageTeam) {
         const [pricelist, reqs, team, brs, rolesList, mappingsList] = await Promise.all([
           fetchPricelist(),
           fetchHppChangeRequests(),
@@ -124,6 +125,13 @@ export function App() {
         setTeamProfiles(team);
         setBranches(brs);
         setAppRoles(rolesList);
+        setAccurateMappings(mappingsList);
+      } else if (canManageProducts) {
+        const [pricelist, mappingsList] = await Promise.all([
+          fetchPricelist(),
+          fetchAccurateMappings(),
+        ]);
+        setPayload(pricelist);
         setAccurateMappings(mappingsList);
       } else {
         const pricelist = await fetchPricelist();
@@ -260,7 +268,9 @@ export function App() {
   }
 
   const userPerms = profile.permissions ?? fallbackPermissionsForRole(profile.role);
-  const isAdmin = Boolean(userPerms.can_edit_hpp && userPerms.can_manage_team);
+  const isFullAdmin = Boolean(userPerms.can_manage_team);
+  const canManageProducts = Boolean(userPerms.can_edit_hpp);
+  const canManageMargins = Boolean(userPerms.can_manage_margins);
   const pendingApprovalCount = requests.filter((r) => r.status === 'PENDING').length;
   const totalProducts = payload?.products.length ?? 0;
   const missingHppCount =
@@ -273,13 +283,33 @@ export function App() {
     icon: typeof Tags;
     badge?: number;
   }> = [
-    { id: 'catalog', label: 'Master Pricelist', icon: Tags },
-    { id: 'products', label: 'Master Produk', icon: Package },
-    { id: 'approval', label: 'Approval Harga', icon: CheckSquare, badge: pendingApprovalCount },
-    { id: 'hpp', label: 'Import / Sync Accurate', icon: Upload },
-    { id: 'margin', label: 'Setting Margin & %', icon: Sliders },
-    { id: 'team', label: 'Kelola Tim & Cabang', icon: Users },
+    {
+      id: 'catalog',
+      label: isFullAdmin ? 'Master Pricelist' : `Pricelist ${profile.role}`,
+      icon: Tags,
+    },
   ];
+  if (canManageProducts) {
+    navItems.push({
+      id: 'products',
+      label: isFullAdmin ? 'Master Produk' : 'Setting Produk',
+      icon: Package,
+    });
+  }
+  if (isFullAdmin) {
+    navItems.push(
+      { id: 'approval', label: 'Approval Harga', icon: CheckSquare, badge: pendingApprovalCount },
+      { id: 'hpp', label: 'Import / Sync Accurate', icon: Upload }
+    );
+  }
+  if (canManageMargins) {
+    navItems.push({ id: 'margin', label: 'Setting Margin & %', icon: Sliders });
+  }
+  if (isFullAdmin) {
+    navItems.push({ id: 'team', label: 'Kelola Tim & Cabang', icon: Users });
+  }
+
+  const hasSidebarTabs = navItems.length > 1;
 
   function selectTab(tab: AdminTab) {
     setActiveTab(tab);
@@ -325,8 +355,8 @@ export function App() {
           </div>
 
           {/* Menu Navigasi */}
-          {isAdmin ? (
-            <nav aria-label="Navigasi Administrator" className="space-y-1">
+          {hasSidebarTabs ? (
+            <nav aria-label="Menu Kontrol" className="space-y-1">
               <p className="px-2.5 pb-1 text-[11px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
                 Menu Kontrol
               </p>
@@ -493,8 +523,8 @@ export function App() {
 
               <div className="min-w-0">
                 <h1 className="truncate text-lg font-bold tracking-tight text-[var(--ink-primary)] sm:text-xl">
-                  {isAdmin
-                    ? navItems.find((i) => i.id === activeTab)?.label ?? 'Master Pricelist'
+                  {hasSidebarTabs
+                    ? navItems.find((i) => i.id === activeTab)?.label ?? navItems[0].label
                     : `Pricelist ${profile.role}`}
                 </h1>
                 <p className="truncate text-xs text-[var(--ink-muted)]">
@@ -549,8 +579,8 @@ export function App() {
             </div>
           )}
 
-          {/* Ringkasan Angka Real-Time hanya di Master Pricelist agar sub-tab fokus & lapang */}
-          {isAdmin && payload && activeTab === 'catalog' && (
+          {/* Ringkasan Angka Real-Time hanya di Master Pricelist Administrator */}
+          {isFullAdmin && payload && activeTab === 'catalog' && (
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <button
                 type="button"
@@ -620,12 +650,12 @@ export function App() {
             </div>
           ) : payload ? (
             <>
-              {(!isAdmin || activeTab === 'catalog') && (
+              {(!hasSidebarTabs || activeTab === 'catalog') && (
                 <PricelistCatalog
                   payload={payload}
                   onNotify={showToast}
                   onRequestHppEdit={
-                    isAdmin
+                    canManageProducts
                       ? (prod) => {
                           setPreselectedProduct(prod);
                           setActiveTab('products');
@@ -635,7 +665,7 @@ export function App() {
                 />
               )}
 
-              {isAdmin && activeTab !== 'catalog' && (
+              {hasSidebarTabs && activeTab !== 'catalog' && (
                 <Suspense
                   fallback={
                     <div className="apple-card p-10 text-center text-xs text-[var(--ink-muted)]">
@@ -643,7 +673,7 @@ export function App() {
                     </div>
                   }
                 >
-                  {activeTab === 'products' && (
+                  {activeTab === 'products' && canManageProducts && (
                     <AdminProductsManager
                       payload={payload}
                       mappings={accurateMappings}
@@ -656,7 +686,7 @@ export function App() {
                     />
                   )}
 
-                  {activeTab === 'approval' && (
+                  {activeTab === 'approval' && isFullAdmin && (
                     <AdminApprovalQueue
                       requests={requests}
                       loading={loadingData}
@@ -668,7 +698,7 @@ export function App() {
                     />
                   )}
 
-                  {activeTab === 'hpp' && (
+                  {activeTab === 'hpp' && isFullAdmin && (
                     <AdminHppManager
                       payload={payload}
                       preselectedProduct={preselectedProduct}
@@ -680,7 +710,7 @@ export function App() {
                     />
                   )}
 
-                  {activeTab === 'margin' && (
+                  {activeTab === 'margin' && canManageMargins && (
                     <AdminMarginSettings
                       payload={payload}
                       onSaved={async (msg) => {
@@ -690,7 +720,7 @@ export function App() {
                     />
                   )}
 
-                  {activeTab === 'team' && (
+                  {activeTab === 'team' && isFullAdmin && (
                     <AdminTeamManager
                       profiles={teamProfiles}
                       branches={branches}

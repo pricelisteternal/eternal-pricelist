@@ -72,7 +72,7 @@ export function PricelistCatalog({
             id="catalog-heading"
             className="text-xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]"
           >
-            {canViewHpp && canEditHpp
+            {canViewHpp && perms.can_manage_team
               ? 'Daftar Harga 9 Tier'
               : canViewHpp
                 ? `${perms.label} — Pricelist & HPP`

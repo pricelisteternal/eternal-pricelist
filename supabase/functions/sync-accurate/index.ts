@@ -302,12 +302,26 @@ Deno.serve(async (req) => {
       .eq('id', callerAuth.user.id)
       .single();
 
-    if (!callerProfile || !callerProfile.is_active || callerProfile.role !== 'ADMINISTRATOR') {
-      return jsonResponse(403, { error: 'Hanya Administrator aktif yang dapat mengakses Sync Accurate.' });
-    }
-
     const payload = await req.json();
     const action = String(payload.action ?? 'status');
+
+    if (!callerProfile || !callerProfile.is_active) {
+      return jsonResponse(403, { error: 'Akun tidak aktif.' });
+    }
+
+    let canSyncCategories = callerProfile.role === 'ADMINISTRATOR';
+    if (!canSyncCategories && action === 'sync_categories') {
+      const { data: rolePerm } = await adminClient
+        .from('app_roles')
+        .select('can_edit_hpp')
+        .eq('code', callerProfile.role)
+        .maybeSingle();
+      canSyncCategories = Boolean(rolePerm?.can_edit_hpp);
+    }
+
+    if (callerProfile.role !== 'ADMINISTRATOR' && !(action === 'sync_categories' && canSyncCategories)) {
+      return jsonResponse(403, { error: 'Hanya Administrator aktif yang dapat mengakses Sync Accurate.' });
+    }
 
     if (action === 'status') {
       return jsonResponse(200, { status: getSecretStatus() });
