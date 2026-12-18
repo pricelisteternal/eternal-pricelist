@@ -8,6 +8,7 @@ import {
   PanelLeftOpen,
   RefreshCw,
   Sliders,
+  Smartphone,
   Tags,
   Upload,
   Users,
@@ -79,10 +80,18 @@ export function App() {
   const [dataError, setDataError] = useState<string | null>(null);
   const [preselectedProduct, setPreselectedProduct] = useState<PricelistProduct | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
+
+  const isStandaloneApp =
+    typeof window !== 'undefined' &&
+    ((typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches) ||
+      Boolean((navigator as { standalone?: boolean }).standalone));
 
   const drawerRef = useRef<HTMLDialogElement>(null);
+  const installDialogRef = useRef<HTMLDialogElement>(null);
   const drawerId = useId();
   const desktopSidebarId = useId();
+  const installTitleId = useId();
 
   const toggleDesktopSidebar = useCallback(() => {
     setDesktopSidebarOpen((prev) => {
@@ -227,6 +236,29 @@ export function App() {
     const handleClose = () => {
       el.returnValue = '';
       setDrawerOpen(false);
+    };
+    el.addEventListener('close', handleClose);
+    return () => el.removeEventListener('close', handleClose);
+  }, []);
+
+  useEffect(() => {
+    const el = installDialogRef.current;
+    if (!el) return;
+    if (installGuideOpen && !el.open) {
+      if (typeof el.showModal === 'function') el.showModal();
+      else el.setAttribute('open', '');
+    } else if (!installGuideOpen && el.open) {
+      if (typeof el.close === 'function') el.close();
+      else el.removeAttribute('open');
+    }
+  }, [installGuideOpen]);
+
+  useEffect(() => {
+    const el = installDialogRef.current;
+    if (!el) return;
+    const handleClose = () => {
+      el.returnValue = '';
+      setInstallGuideOpen(false);
     };
     el.addEventListener('close', handleClose);
     return () => el.removeEventListener('close', handleClose);
@@ -427,6 +459,20 @@ export function App() {
               {activeProfile.branch_name ? ` • ${activeProfile.branch_name}` : ''}
             </p>
           </div>
+
+          {!isStandaloneApp && (
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                setInstallGuideOpen(true);
+              }}
+              className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-[var(--brand-50)] px-3 py-1.5 text-xs font-semibold text-[var(--brand-700)] transition hover:bg-emerald-100"
+            >
+              <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
+              Pasang di HP / Tablet
+            </button>
+          )}
 
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -740,6 +786,72 @@ export function App() {
           ) : null}
         </main>
       </div>
+
+      {/* Modal Panduan Pasang Aplikasi PWA di HP & Tablet */}
+      <dialog
+        ref={installDialogRef}
+        aria-labelledby={installTitleId}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        onClick={(e) => {
+          if (e.target === installDialogRef.current) setInstallGuideOpen(false);
+        }}
+      >
+        <div className="space-y-4 p-5">
+          <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+            <div className="flex items-center gap-2.5">
+              <img
+                src="./icons/icon-192.png"
+                alt="Ikon Aplikasi Eternal Pricelist"
+                className="h-10 w-10 rounded-xl shadow-xs"
+              />
+              <div>
+                <h2 id={installTitleId} className="text-base font-bold text-[var(--ink-primary)]">
+                  Pasang Eternal Pricelist di HP &amp; Tablet
+                </h2>
+                <p className="text-xs text-[var(--ink-muted)]">
+                  Buka layar penuh seperti aplikasi tanpa instalasi ulang saat harga update.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setInstallGuideOpen(false)}
+              aria-label="Tutup panduan pasang aplikasi"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-track)]"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="space-y-3 text-xs text-[var(--ink-secondary)]">
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3.5 space-y-1.5">
+              <p className="font-bold text-[var(--ink-primary)]">Android (HP &amp; Tablet — Google Chrome)</p>
+              <ol className="list-decimal space-y-1 pl-4">
+                <li>Ketuk ikon menu <strong>⋮</strong> di pojok kanan atas Chrome.</li>
+                <li>Pilih <strong>Instal aplikasi</strong> (atau <strong>Tambahkan ke layar utama</strong>).</li>
+                <li>Ketuk <strong>Instal</strong> — ikon Eternal langsung muncul di layar utama.</li>
+              </ol>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3.5 space-y-1.5">
+              <p className="font-bold text-[var(--ink-primary)]">iPhone &amp; iPad (Safari)</p>
+              <ol className="list-decimal space-y-1 pl-4">
+                <li>Buka halaman ini lewat browser <strong>Safari</strong>.</li>
+                <li>Ketuk ikon <strong>Bagikan</strong> (kotak dengan panah ke atas).</li>
+                <li>Pilih <strong>Tambah ke Layar Utama</strong>, lalu ketuk <strong>Tambah</strong>.</li>
+              </ol>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setInstallGuideOpen(false)}
+            className="min-h-10 w-full rounded-xl bg-[var(--brand-700)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--brand-600)]"
+          >
+            Mengerti
+          </button>
+        </div>
+      </dialog>
     </div>
   );
 }

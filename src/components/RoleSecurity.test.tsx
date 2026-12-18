@@ -337,6 +337,13 @@ describe('Role-based access control & approval workflow', () => {
       await user.click(screen.getByRole('button', { name: /10\.000 Pcs/i }));
       expect(popupQty.value).toBe('10.000');
       expect(topQty.value).toBe('10.000');
+
+      // Close popup and verify PWA install guide button opens modal cleanly
+      await user.click(screen.getByRole('button', { name: /Tutup rincian produk/i }));
+      await user.click(screen.getByRole('button', { name: /Buka menu/i }));
+      const installBtns = screen.getAllByRole('button', { name: /Pasang di HP \/ Tablet/i });
+      await user.click(installBtns[installBtns.length - 1]);
+      expect(screen.getByRole('heading', { name: /Pasang Eternal Pricelist di HP & Tablet/i })).toBeInTheDocument();
     } finally {
       window.matchMedia = origMatchMedia;
     }

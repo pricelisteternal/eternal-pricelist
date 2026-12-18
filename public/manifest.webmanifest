@@ -1,0 +1,33 @@
+{
+  "id": "./",
+  "name": "Eternal Pricelist — Sistem Harga Internal",
+  "short_name": "Eternal Pricelist",
+  "description": "Portal harga internal Eternal untuk Administrator, Kepala Penjualan, Tim CRM, dan Tim Sales.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f5f5f7",
+  "theme_color": "#007a4d",
+  "lang": "id",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
