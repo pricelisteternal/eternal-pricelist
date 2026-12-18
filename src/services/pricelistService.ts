@@ -842,6 +842,122 @@ export async function rejectAllLowerHppRequests(): Promise<number> {
   return Number((data as { rejected_count?: number } | null)?.rejected_count ?? 0);
 }
 
+export async function approveAllLowerHppRequests(): Promise<number> {
+  if (!isSupabaseConfigured || !supabase) {
+    const pendingByProd = new Map<string, HppChangeRequest[]>();
+    for (const r of demoStore.requests) {
+      if (r.status !== 'PENDING') continue;
+      const list = pendingByProd.get(r.product_id) ?? [];
+      list.push(r);
+      pendingByProd.set(r.product_id, list);
+    }
+    let count = 0;
+    const nowIso = new Date().toISOString();
+    for (const [productId, list] of pendingByProd.entries()) {
+      const normalOnly = list.filter((r) => !(r.notes && r.notes.includes('[CEK SATUAN')));
+      const pool = normalOnly.length > 0 ? normalOnly : list;
+      pool.sort((a, b) => b.hpp_baru - a.hpp_baru);
+      const winner = pool[0];
+      const prod = demoStore.products.find((p) => p.id === productId);
+      const currentHpp = prod ? Number(prod.hpp_beli) : winner.hpp_lama;
+      if (winner.hpp_baru > currentHpp) continue;
+
+      winner.status = 'APPROVED';
+      winner.hpp_lama = currentHpp;
+      winner.reviewed_at = nowIso;
+      winner.notes = `${winner.notes ? `${winner.notes} • ` : ''}Disetujui batch (HPP di bawah/sama dengan HPP lama)`;
+      if (prod) prod.hpp_beli = winner.hpp_baru;
+      for (const other of list) {
+        if (other.id === winner.id) continue;
+        other.status = 'REJECTED';
+        other.reviewed_at = nowIso;
+        other.notes = `${other.notes ? `${other.notes} • ` : ''}Ditutup otomatis: digantikan faktur terpilih Rp ${winner.hpp_baru}`;
+      }
+      count += 1;
+    }
+    return count;
+  }
+
+  const { data, error } = await supabase.rpc('approve_all_lower_hpp');
+  if (error) throw new Error(error.message);
+  return Number((data as { approved_products?: number } | null)?.approved_products ?? 0);
+}
+
+export async function decideSelectedHppRequests(
+  requestIds: string[],
+  decision: 'APPROVE' | 'REJECT',
+  notes?: string
+): Promise<number> {
+  if (requestIds.length === 0) return 0;
+
+  if (!isSupabaseConfigured || !supabase) {
+    const idSet = new Set(requestIds);
+    const nowIso = new Date().toISOString();
+    const cleanNote = notes?.trim() || '';
+
+    if (decision === 'REJECT') {
+      let count = 0;
+      for (const r of demoStore.requests) {
+        if (r.status === 'PENDING' && idSet.has(r.id)) {
+          r.status = 'REJECTED';
+          r.reviewed_at = nowIso;
+          if (cleanNote) r.notes = cleanNote;
+          count += 1;
+        }
+      }
+      return count;
+    }
+
+    const byProd = new Map<string, HppChangeRequest[]>();
+    for (const r of demoStore.requests) {
+      if (r.status === 'PENDING' && idSet.has(r.id)) {
+        const list = byProd.get(r.product_id) ?? [];
+        list.push(r);
+        byProd.set(r.product_id, list);
+      }
+    }
+
+    let approvedCount = 0;
+    for (const [productId, list] of byProd.entries()) {
+      const normalOnly = list.filter((r) => !(r.notes && r.notes.includes('[CEK SATUAN')));
+      const pool = normalOnly.length > 0 ? normalOnly : list;
+      pool.sort((a, b) => b.hpp_baru - a.hpp_baru);
+      const winner = pool[0];
+      const prod = demoStore.products.find((p) => p.id === productId);
+      const currentHpp = prod ? Number(prod.hpp_beli) : winner.hpp_lama;
+
+      winner.status = 'APPROVED';
+      winner.hpp_lama = currentHpp;
+      winner.reviewed_at = nowIso;
+      if (cleanNote) winner.notes = cleanNote;
+      if (prod) prod.hpp_beli = winner.hpp_baru;
+
+      for (const r of demoStore.requests) {
+        if (
+          r.product_id === productId &&
+          r.status === 'PENDING' &&
+          r.id !== winner.id &&
+          (idSet.has(r.id) || r.hpp_baru <= winner.hpp_baru)
+        ) {
+          r.status = 'REJECTED';
+          r.reviewed_at = nowIso;
+          r.notes = `${r.notes ? `${r.notes} • ` : ''}Ditutup otomatis: digantikan pilihan Rp ${winner.hpp_baru}`;
+        }
+      }
+      approvedCount += 1;
+    }
+    return approvedCount;
+  }
+
+  const { data, error } = await supabase.rpc('decide_selected_hpp_requests', {
+    p_request_ids: requestIds,
+    p_decision: decision,
+    p_notes: notes?.trim() || null,
+  });
+  if (error) throw new Error(error.message);
+  return Number((data as { affected_count?: number } | null)?.affected_count ?? 0);
+}
+
 export async function saveProductDetails(params: {
   id?: string;
   kode_barang: string;

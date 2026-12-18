@@ -416,6 +416,7 @@ describe('Role-based access control & approval workflow', () => {
       },
     ];
 
+    const user = userEvent.setup();
     render(
       <AdminApprovalQueue
         requests={sampleRequests}
@@ -425,13 +426,24 @@ describe('Role-based access control & approval workflow', () => {
       />
     );
 
-    // Hanya 1 produk naik (> HPP Lama) yang masuk ACC Semua Tertinggi
+    // Hanya 1 produk naik (> HPP Lama) yang masuk ACC Semua Tertinggi, dan 1 produk rendah masuk ACC di Bawah HPP
     expect(screen.getByRole('button', { name: /ACC Semua Tertinggi \(1 Produk\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ACC di Bawah HPP \(1 Produk\)/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Tolak di Bawah HPP \(1\)/i })).toBeInTheDocument();
 
     // Tepat 1 badge Tertinggi (untuk 411), sementara 335 (< 345) bertuliskan Di bawah HPP saat ini
     expect(screen.getAllByText(/^Tertinggi$/i)).toHaveLength(1);
     expect(screen.getAllByText(/^Di bawah HPP saat ini$/i)).toHaveLength(1);
     expect(screen.getAllByText(/^Di bawah kandidat tertinggi$/i)).toHaveLength(1);
+
+    // Centang 1 baris -> muncul ACC Terpilih (1) dan Tolak Terpilih (1)
+    const rowCheckbox = screen.getByLabelText(/Pilih 12 oz Datar 6 gr SA PI\.2026\.12\.00080/i);
+    await user.click(rowCheckbox);
+    expect(screen.getByRole('button', { name: /ACC Terpilih \(1\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Tolak Terpilih \(1\)/i })).toBeInTheDocument();
+
+    // Klik Pilih Semua yang Tampil (3) -> terpilih 3 baris
+    await user.click(screen.getByLabelText(/Pilih Semua yang Tampil \(3\)/i));
+    expect(screen.getByRole('button', { name: /ACC Terpilih \(3\)/i })).toBeInTheDocument();
   });
 });

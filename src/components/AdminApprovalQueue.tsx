@@ -3,7 +3,9 @@ import { CheckCircle2, Clock, Download, RefreshCw, Search, TrendingUp, XCircle }
 import type { HppChangeRequest, HppRequestStatus } from '../types/pricing';
 import {
   approveAllHighestHppRequests,
+  approveAllLowerHppRequests,
   decideHppChangeRequest,
+  decideSelectedHppRequests,
   rejectAllLowerHppRequests,
 } from '../services/pricelistService';
 import {
@@ -44,21 +46,36 @@ export function AdminApprovalQueue({
   } | null>(null);
   const [decisionNotes, setDecisionNotes] = useState('');
   const [confirmBatchOpen, setConfirmBatchOpen] = useState(false);
+  const [confirmApproveLowerOpen, setConfirmApproveLowerOpen] = useState(false);
   const [confirmRejectLowerOpen, setConfirmRejectLowerOpen] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectedBatchDecision, setSelectedBatchDecision] = useState<'APPROVE' | 'REJECT' | null>(null);
+  const [selectedDecisionNotes, setSelectedDecisionNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const notesId = useId();
+  const selectedNotesId = useId();
   const tableCaptionId = useId();
 
-  const { highestRisingIdByProduct, risingProductCount, lowerPendingCount } = useMemo(() => {
+  const {
+    highestRisingIdByProduct,
+    risingProductCount,
+    lowerOnlyProductCount,
+    lowerPendingCount,
+    pendingIdsSet,
+  } = useMemo(() => {
     const hasNormalByProduct = new Set<string>();
     const bestCandidateByProduct = new Map<string, HppChangeRequest>();
+    const pendingSet = new Set<string>();
     let lowerCount = 0;
 
     for (const r of requests) {
-      if (r.status === 'PENDING' && !isUnitAnomalyNote(r.notes)) {
-        hasNormalByProduct.add(r.product_id);
+      if (r.status === 'PENDING') {
+        pendingSet.add(r.id);
+        if (!isUnitAnomalyNote(r.notes)) {
+          hasNormalByProduct.add(r.product_id);
+        }
       }
     }
 
@@ -75,17 +92,22 @@ export function AdminApprovalQueue({
     }
 
     const risingWinnerIds = new Map<string, string>();
+    let lowerProdCount = 0;
     for (const [productId, winner] of bestCandidateByProduct.entries()) {
       // Opsi A: hanya kandidat tertinggi yang benar-benar > HPP Lama yang berhak mendapat label & ACC Tertinggi
       if (winner.hpp_baru > winner.hpp_lama) {
         risingWinnerIds.set(productId, winner.id);
+      } else {
+        lowerProdCount += 1;
       }
     }
 
     return {
       highestRisingIdByProduct: risingWinnerIds,
       risingProductCount: risingWinnerIds.size,
+      lowerOnlyProductCount: lowerProdCount,
       lowerPendingCount: lowerCount,
+      pendingIdsSet: pendingSet,
     };
   }, [requests]);
 
@@ -121,6 +143,40 @@ export function AdminApprovalQueue({
   }, [requests, statusFilter, onlyAnomaly, deltaFilter, dateFrom, dateTo, searchQuery]);
 
   const recapSummary = useMemo(() => summarizeHppRequests(filtered), [filtered]);
+
+  const effectiveSelectedIds = useMemo(
+    () => selectedIds.filter((id) => pendingIdsSet.has(id)),
+    [selectedIds, pendingIdsSet]
+  );
+
+  const effectiveSelectedSet = useMemo(
+    () => new Set(effectiveSelectedIds),
+    [effectiveSelectedIds]
+  );
+
+  const selectableFilteredIds = useMemo(
+    () => filtered.filter((r) => r.status === 'PENDING').map((r) => r.id),
+    [filtered]
+  );
+
+  const allFilteredSelected =
+    selectableFilteredIds.length > 0 &&
+    selectableFilteredIds.every((id) => effectiveSelectedSet.has(id));
+
+  function toggleSelectRow(id: string) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }
+
+  function toggleSelectAllFiltered() {
+    if (allFilteredSelected) {
+      const visibleSet = new Set(selectableFilteredIds);
+      setSelectedIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...selectableFilteredIds])));
+    }
+  }
 
   const pendingCount = useMemo(
     () => requests.filter((r) => r.status === 'PENDING').length,
@@ -283,6 +339,18 @@ export function AdminApprovalQueue({
             >
               <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
               ACC Semua Tertinggi ({risingProductCount} Produk)
+            </button>
+          )}
+
+          {lowerOnlyProductCount > 0 && (
+            <button
+              type="button"
+              disabled={loading || busy}
+              onClick={() => setConfirmApproveLowerOpen(true)}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-emerald-600 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              ACC di Bawah HPP ({lowerOnlyProductCount} Produk)
             </button>
           )}
 
@@ -461,6 +529,66 @@ export function AdminApprovalQueue({
         </div>
       </div>
 
+      {selectableFilteredIds.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-white px-3.5 py-2.5">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[var(--ink-primary)]">
+            <input
+              type="checkbox"
+              checked={allFilteredSelected}
+              onChange={toggleSelectAllFiltered}
+              className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--brand-700)]"
+            />
+            <span>
+              Pilih Semua yang Tampil ({selectableFilteredIds.length})
+            </span>
+          </label>
+
+          {effectiveSelectedIds.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-[var(--ink-secondary)]">
+                {effectiveSelectedIds.length} baris dipilih
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setSelectedDecisionNotes('');
+                  setSelectedBatchDecision('APPROVE');
+                }}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--brand-700)] px-3.5 py-1 text-xs font-bold text-white hover:bg-[var(--brand-600)] disabled:opacity-50"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                ACC Terpilih ({effectiveSelectedIds.length})
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setSelectedDecisionNotes('');
+                  setSelectedBatchDecision('REJECT');
+                }}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-red-300 bg-white px-3.5 py-1 text-xs font-bold text-[var(--danger-600)] hover:bg-[var(--danger-50)] disabled:opacity-50"
+              >
+                <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                Tolak Terpilih ({effectiveSelectedIds.length})
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setSelectedIds([])}
+                className="text-xs font-medium text-[var(--ink-muted)] hover:underline"
+              >
+                Batal Pilih
+              </button>
+            </div>
+          ) : (
+            <span className="text-[11px] text-[var(--ink-muted)]">
+              Centang baris tertentu bila ingin ACC atau Tolak sebagian.
+            </span>
+          )}
+        </div>
+      )}
+
       {errorMsg && (
         <div
           role="alert"
@@ -512,14 +640,25 @@ export function AdminApprovalQueue({
                 return (
                   <tr key={req.id}>
                     <th scope="row">
-                      <div className="flex flex-col gap-0.5">
-                        <span className="text-sm font-bold text-[var(--ink-primary)]">
-                          {req.nama_produk ?? req.product_id}
-                        </span>
-                        <span className="text-xs text-[var(--ink-muted)]">
-                          <span className="font-mono-code">{req.kode_barang}</span> •{' '}
-                          {req.category_name ?? '-'}
-                        </span>
+                      <div className="flex items-start gap-2.5">
+                        {req.status === 'PENDING' && (
+                          <input
+                            type="checkbox"
+                            aria-label={`Pilih ${req.nama_produk ?? req.kode_barang ?? req.id} ${req.invoice_no ?? ''}`.trim()}
+                            checked={effectiveSelectedSet.has(req.id)}
+                            onChange={() => toggleSelectRow(req.id)}
+                            className="mt-1 h-4 w-4 shrink-0 cursor-pointer rounded border-[var(--border-strong)] accent-[var(--brand-700)]"
+                          />
+                        )}
+                        <div className="flex flex-col gap-0.5">
+                          <span className="text-sm font-bold text-[var(--ink-primary)]">
+                            {req.nama_produk ?? req.product_id}
+                          </span>
+                          <span className="text-xs text-[var(--ink-muted)]">
+                            <span className="font-mono-code">{req.kode_barang}</span> •{' '}
+                            {req.category_name ?? '-'}
+                          </span>
+                        </div>
                       </div>
                     </th>
                     <td data-label="Sumber & Faktur" className="text-left whitespace-normal">
@@ -743,6 +882,96 @@ export function AdminApprovalQueue({
           })();
         }}
       />
+
+      <ConfirmDialog
+        open={confirmApproveLowerOpen}
+        title={`ACC Semua di Bawah HPP (${lowerOnlyProductCount} Produk)?`}
+        description="Seluruh produk yang pengajuannya di bawah atau sama dengan HPP aktif akan langsung disetujui mengikuti nilai faktur tertinggi di antara antrean produk tersebut (HPP produk akan TURUN dan langsung memperbarui harga jual). Baris [CEK SATUAN] dilewati bila ada kandidat wajar."
+        confirmLabel="Ya, ACC & Turunkan HPP"
+        tone="primary"
+        busy={busy}
+        onCancel={() => setConfirmApproveLowerOpen(false)}
+        onConfirm={() => {
+          void (async () => {
+            setBusy(true);
+            setErrorMsg(null);
+            try {
+              const count = await approveAllLowerHppRequests();
+              setConfirmApproveLowerOpen(false);
+              await onDecided(`${count} produk di bawah HPP lama disetujui.`);
+            } catch (err) {
+              setErrorMsg(err instanceof Error ? err.message : 'Gagal menyetujui batch HPP rendah.');
+            } finally {
+              setBusy(false);
+            }
+          })();
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(selectedBatchDecision)}
+        title={
+          selectedBatchDecision === 'APPROVE'
+            ? `ACC ${effectiveSelectedIds.length} Pengajuan Terpilih?`
+            : `Tolak ${effectiveSelectedIds.length} Pengajuan Terpilih?`
+        }
+        description={
+          selectedBatchDecision === 'APPROVE'
+            ? 'Semua pengajuan yang Anda centang akan disetujui (jika dalam 1 produk tercentang beberapa faktur, sistem otomatis mengambil nilai tertinggi di antara yang dipilih dan menutup duplikatnya).'
+            : 'Semua pengajuan yang Anda centang akan ditolak tanpa mengubah HPP & pricelist aktif.'
+        }
+        confirmLabel={
+          selectedBatchDecision === 'APPROVE' ? 'Ya, ACC Terpilih' : 'Ya, Tolak Terpilih'
+        }
+        tone={selectedBatchDecision === 'REJECT' ? 'danger' : 'primary'}
+        busy={busy}
+        onCancel={() => {
+          if (!busy) setSelectedBatchDecision(null);
+        }}
+        onConfirm={() => {
+          if (!selectedBatchDecision) return;
+          void (async () => {
+            setBusy(true);
+            setErrorMsg(null);
+            try {
+              const count = await decideSelectedHppRequests(
+                effectiveSelectedIds,
+                selectedBatchDecision,
+                selectedDecisionNotes.trim() || undefined
+              );
+              const label =
+                selectedBatchDecision === 'APPROVE'
+                  ? `${count} produk dari pilihan tercentang disetujui.`
+                  : `${count} pengajuan terpilih ditolak.`;
+              setSelectedBatchDecision(null);
+              setSelectedDecisionNotes('');
+              setSelectedIds([]);
+              await onDecided(label);
+            } catch (err) {
+              setErrorMsg(err instanceof Error ? err.message : 'Gagal memproses pilihan terpilih.');
+            } finally {
+              setBusy(false);
+            }
+          })();
+        }}
+      >
+        <div>
+          <label
+            htmlFor={selectedNotesId}
+            className="mb-1 block text-xs font-semibold text-[var(--ink-secondary)]"
+          >
+            Catatan Keputusan (Opsional)
+          </label>
+          <input
+            id={selectedNotesId}
+            type="text"
+            value={selectedDecisionNotes}
+            onChange={(e) => setSelectedDecisionNotes(e.target.value)}
+            placeholder="Contoh: Penyesuaian harga supplier terbaru"
+            className="min-h-11 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
+          />
+        </div>
+      </ConfirmDialog>
     </section>
   );
 }
