@@ -358,7 +358,7 @@ export function App() {
               <img
                 src="./icons/icon-192.png"
                 alt="Logo Eternal"
-                className="h-9 w-9 shrink-0 rounded-xl object-cover shadow-xs"
+                className="h-9 w-9 shrink-0 rounded-xl border border-[var(--border-subtle)] bg-white p-0.5 object-contain shadow-xs"
               />
               <div>
                 <div className="flex items-center gap-1.5">
@@ -804,7 +804,7 @@ export function App() {
               <img
                 src="./icons/icon-192.png"
                 alt="Ikon Aplikasi Eternal Pricelist"
-                className="h-10 w-10 rounded-xl shadow-xs"
+                className="h-10 w-10 rounded-xl border border-[var(--border-subtle)] bg-white p-0.5 object-contain shadow-xs"
               />
               <div>
                 <h2 id={installTitleId} className="text-base font-bold text-[var(--ink-primary)]">

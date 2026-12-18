@@ -62,7 +62,7 @@ export function LoginView({ initialError = null, onSuccess }: LoginViewProps) {
           <img
             src="./icons/eternal-logo.png"
             alt="Logo Eternal"
-            className="mx-auto mb-3 h-14 w-auto rounded-2xl shadow-xs"
+            className="mx-auto mb-3 h-12 w-auto object-contain"
           />
           <p className="text-[11px] font-semibold tracking-widest text-[var(--ink-muted)] uppercase">
             Eternal Pricelist
