@@ -28,6 +28,8 @@ describe('Role-based access control & approval workflow', () => {
 
     expect(usernameInput).toHaveAttribute('placeholder', 'Masukkan username atau email');
     expect(passwordInput).toHaveAttribute('placeholder', 'Masukkan password');
+    expect(screen.getByAltText(/Logo Eternal/i)).toBeInTheDocument();
+    expect(screen.getByText(/Eternal Pricelist/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Masuk dengan Google/i })).toBeInTheDocument();
   });
 

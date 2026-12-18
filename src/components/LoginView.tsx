@@ -59,11 +59,13 @@ export function LoginView({ initialError = null, onSuccess }: LoginViewProps) {
     <main className="flex min-h-dvh items-center justify-center px-4 py-12">
       <div className="apple-card w-full max-w-[400px] p-8 sm:p-9">
         <div className="mb-7 text-center">
-          <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--brand-700)] text-sm font-bold tracking-tight text-white">
-            ET
-          </div>
+          <img
+            src="./icons/eternal-logo.png"
+            alt="Logo Eternal"
+            className="mx-auto mb-3 h-14 w-auto rounded-2xl shadow-xs"
+          />
           <p className="text-[11px] font-semibold tracking-widest text-[var(--ink-muted)] uppercase">
-            Eternal Internal
+            Eternal Pricelist
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-[-0.025em] text-[var(--ink-primary)]">
             Pricelist &amp; HPP
