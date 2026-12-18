@@ -217,6 +217,7 @@ function buildUnitMeta(it: AccurateItemDetail) {
 interface ParsedInvoiceLineCandidate {
   itemId: number;
   unitHpp: number;
+  exactRawPerUnit: number;
   exactUnitHpp: number;
   exactExpensePerUnit: number;
   rawLinePrice: number;
@@ -328,6 +329,7 @@ function extractInvoiceCandidates(
     out.push({
       itemId,
       unitHpp,
+      exactRawPerUnit: exactPerUnit,
       exactUnitHpp,
       exactExpensePerUnit: roundHpp2(exactExpensePerUnit),
       rawLinePrice: effectiveRawLinePrice,
@@ -363,9 +365,9 @@ Deno.serve(async (req) => {
     new_products_count?: number;
     status: 'SUCCESS' | 'IGNORED' | 'ERROR';
     summary?: string;
-  }) => {
+  }): Promise<string | null> => {
     try {
-      await adminClient.from('accurate_webhook_logs').insert({
+      const { error } = await adminClient.from('accurate_webhook_logs').insert({
         trigger_source: entry.trigger_source,
         event_type: entry.event_type,
         reference_no: entry.reference_no ?? null,
@@ -374,8 +376,15 @@ Deno.serve(async (req) => {
         status: entry.status,
         summary: entry.summary ?? null,
       });
-    } catch {
-      // Do not fail response if logging table hasn't been created yet
+      if (error) {
+        console.error('[accurate-webhook] logEvent insert error:', error.message, error);
+        return error.message;
+      }
+      return null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('[accurate-webhook] logEvent exception:', msg);
+      return msg;
     }
   };
 
@@ -396,30 +405,48 @@ Deno.serve(async (req) => {
     }
 
     if (req.method === 'GET' || req.method === 'HEAD') {
-      await logEvent({
+      const logError = await logEvent({
         trigger_source: 'PING',
         event_type: 'PING_VERIFY',
         status: 'SUCCESS',
         summary: 'Verifikasi Target URL Webhook Accurate berhasil.',
       });
-      return jsonResponse(200, { ok: true, service: 'accurate-webhook' });
+      return jsonResponse(200, {
+        ok: true,
+        service: 'accurate-webhook',
+        logInserted: logError === null,
+        logError,
+      });
     }
 
     const rawText = await req.text();
     if (!rawText.trim()) {
-      await logEvent({
+      const logError = await logEvent({
         trigger_source: 'PING',
         event_type: 'EMPTY_PING',
         status: 'SUCCESS',
         summary: 'Ping webhook Accurate diterima.',
       });
-      return jsonResponse(200, { ok: true, ping: true });
+      return jsonResponse(200, {
+        ok: true,
+        ping: true,
+        logInserted: logError === null,
+        logError,
+      });
     }
+
+    console.log('[accurate-webhook] POST payload:', rawText.slice(0, 1500));
 
     let body: unknown;
     try {
       body = JSON.parse(rawText);
     } catch {
+      await logEvent({
+        trigger_source: 'WEBHOOK',
+        event_type: 'INVALID_JSON',
+        status: 'ERROR',
+        summary: `Payload bukan JSON valid: ${rawText.slice(0, 350)}`,
+      });
       return jsonResponse(400, { error: 'Payload JSON tidak valid.' });
     }
 
@@ -549,20 +576,30 @@ Deno.serve(async (req) => {
         }
       }
 
-      const { error: reqErr } = await adminClient.from('hpp_change_requests').insert({
-        product_id: params.product.id,
-        source: 'ACCURATE_API',
-        invoice_no: params.invoiceNo,
-        invoice_date: params.invoiceDate,
-        supplier_name: params.supplierName,
-        hpp_lama: currentHpp,
-        hpp_baru: adjustedHpp,
-        status: 'PENDING',
-        notes: params.notes,
-      });
+      const { data: insertedReq, error: reqErr } = await adminClient
+        .from('hpp_change_requests')
+        .insert({
+          product_id: params.product.id,
+          source: 'ACCURATE_API',
+          invoice_no: params.invoiceNo,
+          invoice_date: params.invoiceDate,
+          supplier_name: params.supplierName,
+          hpp_lama: currentHpp,
+          hpp_baru: adjustedHpp,
+          status: 'PENDING',
+          notes: params.notes,
+        })
+        .select('id, hpp_baru')
+        .single();
 
       if (reqErr) return false;
       pendingByKey.add(key);
+      if (params.invoiceNo && insertedReq?.id) {
+        const k = `${params.product.id}|${params.invoiceNo}`;
+        const arr = pendingByProdInvoice.get(k) ?? [];
+        arr.push({ id: insertedReq.id, hpp_baru: adjustedHpp });
+        pendingByProdInvoice.set(k, arr);
+      }
       return true;
     };
 
@@ -652,7 +689,7 @@ Deno.serve(async (req) => {
             if (!prod) continue;
             const queued = await queueHppProposal({
               product: prod,
-              hppBaru: c.unitHpp,
+              hppBaru: c.exactRawPerUnit,
               invoiceNo: c.invoiceNo || null,
               invoiceDate: c.transDateIso,
               supplierName: c.vendor || null,
@@ -682,7 +719,7 @@ Deno.serve(async (req) => {
       }
 
       const summary = `Jadwal cadangan harian (${allInvoices.length} faktur sejak ${cutoffIso}): ${queuedCount} antrean HPP baru, ${newProductsCount} produk baru.`;
-      await logEvent({
+      const logError = await logEvent({
         trigger_source: 'CRON',
         event_type: 'DAILY_SYNC',
         queued_count: queuedCount,
@@ -698,6 +735,8 @@ Deno.serve(async (req) => {
         invoicesScanned: allInvoices.length,
         queuedCount,
         newProductsCount,
+        logInserted: logError === null,
+        logError,
       });
     }
 
@@ -713,14 +752,19 @@ Deno.serve(async (req) => {
     for (const evObj of rawEvents) {
       if (!evObj || typeof evObj !== 'object') continue;
       const ev = evObj as Record<string, unknown>;
-      const rawType = String(ev.type ?? ev.event ?? ev.module ?? '').trim().toUpperCase();
+      const rawType = String(
+        ev.type ?? ev.event ?? ev.eventType ?? ev.module ?? ev.entity ?? ev.object ?? ''
+      )
+        .trim()
+        .toUpperCase();
       seenTypes.push(rawType || 'UNKNOWN');
 
-      const dataItems = Array.isArray(ev.data)
-        ? ev.data
-        : ev.data && typeof ev.data === 'object'
-          ? [ev.data]
-          : ev.id
+      const candidateContainer = ev.data ?? ev.d ?? ev.items ?? ev.records ?? ev.payload;
+      const dataItems = Array.isArray(candidateContainer)
+        ? candidateContainer
+        : candidateContainer && typeof candidateContainer === 'object'
+          ? [candidateContainer]
+          : ev.id || ev.invoiceId || ev.purchaseInvoiceId || ev.itemId || ev.number || ev.invoiceNo
             ? [ev]
             : [];
 
@@ -728,14 +772,26 @@ Deno.serve(async (req) => {
         for (const row of dataItems) {
           if (!row || typeof row !== 'object') continue;
           const rec = row as Record<string, unknown>;
-          const invId = Number(rec.id ?? rec.invoiceId ?? 0);
+          let invId = Number(rec.id ?? rec.invoiceId ?? rec.purchaseInvoiceId ?? rec.transactionId ?? 0);
+          const fallbackInvNo = String(rec.number ?? rec.invoiceNo ?? rec.purchaseInvoiceNo ?? rec.no ?? '').trim();
+
+          if ((!Number.isFinite(invId) || invId <= 0) && fallbackInvNo) {
+            const lookupRes = await acc
+              .get(
+                `/purchase-invoice/list.do?fields=id,number&filter.number.op=EQUAL&filter.number.val=${encodeURIComponent(fallbackInvNo)}`
+              )
+              .catch(() => null);
+            const firstMatch = ((lookupRes as { d?: Array<{ id?: number }> } | null)?.d ?? [])[0];
+            if (firstMatch?.id) invId = Number(firstMatch.id);
+          }
+
           if (!Number.isFinite(invId) || invId <= 0) continue;
 
           const detRes = await acc.get(`/purchase-invoice/detail.do?id=${invId}`).catch(() => null);
           const invDetail = (detRes as { d?: Record<string, unknown> } | null)?.d;
           if (!invDetail) continue;
 
-          const invNo = String(invDetail.number ?? rec.number ?? invId);
+          const invNo = String(invDetail.number ?? fallbackInvNo ?? invId);
           processedRefs.push(invNo);
 
           // Fetch fresh item metadata for items in this invoice
@@ -774,7 +830,7 @@ Deno.serve(async (req) => {
             if (!prod) continue;
             const queued = await queueHppProposal({
               product: prod,
-              hppBaru: c.unitHpp,
+              hppBaru: c.exactRawPerUnit,
               invoiceNo: c.invoiceNo || invNo,
               invoiceDate: c.transDateIso,
               supplierName: c.vendor || null,
@@ -787,7 +843,19 @@ Deno.serve(async (req) => {
         for (const row of dataItems) {
           if (!row || typeof row !== 'object') continue;
           const rec = row as Record<string, unknown>;
-          const itemId = Number(rec.id ?? rec.itemId ?? 0);
+          let itemId = Number(rec.id ?? rec.itemId ?? 0);
+          const fallbackItemNo = String(rec.no ?? rec.itemNo ?? rec.code ?? '').trim();
+
+          if ((!Number.isFinite(itemId) || itemId <= 0) && fallbackItemNo) {
+            const lookupRes = await acc
+              .get(
+                `/item/list.do?fields=id,no&filter.no.op=EQUAL&filter.no.val=${encodeURIComponent(fallbackItemNo)}`
+              )
+              .catch(() => null);
+            const firstMatch = ((lookupRes as { d?: Array<{ id?: number }> } | null)?.d ?? [])[0];
+            if (firstMatch?.id) itemId = Number(firstMatch.id);
+          }
+
           if (!Number.isFinite(itemId) || itemId <= 0) continue;
 
           const itemRes = await acc.get(`/item/detail.do?id=${itemId}`).catch(() => null);
@@ -818,7 +886,7 @@ Deno.serve(async (req) => {
 
     const eventLabel = seenTypes.join(', ') || 'WEBHOOK_EVENT';
     const refLabel = processedRefs.slice(0, 5).join(', ') || null;
-    await logEvent({
+    const logError = await logEvent({
       trigger_source: 'WEBHOOK',
       event_type: eventLabel,
       reference_no: refLabel,
@@ -828,7 +896,7 @@ Deno.serve(async (req) => {
       summary:
         processedRefs.length > 0
           ? `Webhook (${refLabel}): ${totalQueued} antrean HPP, ${totalNewProducts} produk baru.`
-          : `Event webhook (${eventLabel}) diterima tanpa faktur/barang relevan.`,
+          : `Event webhook (${eventLabel}) belum cocok (${rawText.slice(0, 380)}).`,
     });
 
     return jsonResponse(200, {
@@ -837,6 +905,8 @@ Deno.serve(async (req) => {
       references: processedRefs,
       queuedCount: totalQueued,
       newProductsCount: totalNewProducts,
+      logInserted: logError === null,
+      logError,
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Internal webhook error';

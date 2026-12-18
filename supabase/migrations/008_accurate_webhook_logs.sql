@@ -24,3 +24,4 @@ CREATE POLICY "Admins can view accurate_webhook_logs"
   USING (public.is_admin());
 
 GRANT SELECT ON public.accurate_webhook_logs TO authenticated;
+GRANT ALL ON public.accurate_webhook_logs TO service_role;
