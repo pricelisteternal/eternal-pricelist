@@ -290,7 +290,7 @@ describe('Role-based access control & approval workflow', () => {
   it('uses Mode 2 category dropdown, compact cards, and synced 9-tier popup on mobile (< 640px)', async () => {
     const origMatchMedia = window.matchMedia;
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === '(max-width: 639px)',
+      matches: query === '(max-width: 639px)' || query === '(max-width: 1023px)',
       media: query,
       onchange: null,
       addEventListener: vi.fn(),
@@ -312,6 +312,11 @@ describe('Role-based access control & approval workflow', () => {
       await waitFor(() => {
         expect(screen.getByRole('heading', { name: /Kepala Penjualan — Pricelist & HPP/i })).toBeInTheDocument();
       });
+
+      // Persistent mobile/tablet install notification stays visible until Batal or Instal is clicked
+      const installNotice = screen.getByRole('complementary', { name: /Notifikasi instalasi aplikasi/i });
+      expect(installNotice).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Instal$/i })).toBeInTheDocument();
 
       // Mode 2: Category dropdown instead of pill buttons & no table rendered initially
       expect(screen.getByLabelText(/Filter kategori produk/i)).toBeInTheDocument();
@@ -340,10 +345,13 @@ describe('Role-based access control & approval workflow', () => {
       expect(popupQty.value).toBe('10.000');
       expect(topQty.value).toBe('10.000');
 
-      // Close popup and verify PWA install guide button opens modal cleanly
+      // Close popup, dismiss persistent banner via Batal, then open sidebar menu Instal Aplikasi
       await user.click(screen.getByRole('button', { name: /Tutup rincian produk/i }));
+      await user.click(screen.getByRole('button', { name: /^Batal$/i }));
+      expect(screen.queryByRole('complementary', { name: /Notifikasi instalasi aplikasi/i })).not.toBeInTheDocument();
+
       await user.click(screen.getByRole('button', { name: /Buka menu/i }));
-      const installBtns = screen.getAllByRole('button', { name: /Pasang di HP \/ Tablet/i });
+      const installBtns = screen.getAllByRole('button', { name: /Instal Aplikasi/i });
       await user.click(installBtns[installBtns.length - 1]);
       expect(screen.getByRole('heading', { name: /Pasang Eternal Pricelist di HP & Tablet/i })).toBeInTheDocument();
     } finally {

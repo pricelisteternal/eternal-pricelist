@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   CheckSquare,
+  Download,
   LogOut,
   Menu,
   Package,
@@ -8,7 +9,6 @@ import {
   PanelLeftOpen,
   RefreshCw,
   Sliders,
-  Smartphone,
   Tags,
   Upload,
   Users,
@@ -56,6 +56,40 @@ const AdminTeamManager = lazy(() =>
 
 type AdminTab = 'catalog' | 'products' | 'approval' | 'hpp' | 'margin' | 'team';
 
+interface DeferredInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+const COMPACT_VIEWPORT_MQ = '(max-width: 1023px)';
+const INSTALL_DISMISS_STORAGE_KEY = 'eternal_install_dismissed';
+
+function useIsCompactViewport(): boolean {
+  const [compact, setCompact] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia(COMPACT_VIEWPORT_MQ).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia(COMPACT_VIEWPORT_MQ);
+    const update = () => setCompact(mq.matches);
+    update();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', update);
+      return () => mq.removeEventListener('change', update);
+    }
+    mq.addListener(update);
+    return () => mq.removeListener(update);
+  }, []);
+
+  return compact;
+}
+
 export function App() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [booting, setBooting] = useState(true);
@@ -81,11 +115,23 @@ export function App() {
   const [preselectedProduct, setPreselectedProduct] = useState<PricelistProduct | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<DeferredInstallPromptEvent | null>(null);
+  const [installBannerDismissed, setInstallBannerDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(INSTALL_DISMISS_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [appInstalled, setAppInstalled] = useState(false);
 
+  const isCompactViewport = useIsCompactViewport();
   const isStandaloneApp =
-    typeof window !== 'undefined' &&
-    ((typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches) ||
-      Boolean((navigator as { standalone?: boolean }).standalone));
+    appInstalled ||
+    (typeof window !== 'undefined' &&
+      ((typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches) ||
+        Boolean((navigator as { standalone?: boolean }).standalone)));
+  const showPersistentInstallBanner = isCompactViewport && !isStandaloneApp && !installBannerDismissed;
 
   const drawerRef = useRef<HTMLDialogElement>(null);
   const installDialogRef = useRef<HTMLDialogElement>(null);
@@ -240,6 +286,59 @@ export function App() {
     el.addEventListener('close', handleClose);
     return () => el.removeEventListener('close', handleClose);
   }, []);
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e as DeferredInstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setDeferredInstallPrompt(null);
+      setAppInstalled(true);
+      setInstallBannerDismissed(true);
+      try {
+        localStorage.setItem(INSTALL_DISMISS_STORAGE_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
+      showToast('Eternal Pricelist berhasil dipasang di perangkat Anda.');
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, [showToast]);
+
+  const dismissInstallBanner = useCallback(() => {
+    setInstallBannerDismissed(true);
+    try {
+      localStorage.setItem(INSTALL_DISMISS_STORAGE_KEY, '1');
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
+  const triggerInstallApp = useCallback(async () => {
+    setDrawerOpen(false);
+    if (deferredInstallPrompt) {
+      const promptEvent = deferredInstallPrompt;
+      setDeferredInstallPrompt(null);
+      try {
+        await promptEvent.prompt();
+        const choice = await promptEvent.userChoice;
+        if (choice.outcome === 'accepted') {
+          dismissInstallBanner();
+          showToast('Eternal Pricelist sedang dipasang di perangkat Anda.');
+        }
+        return;
+      } catch {
+        // Fall back to guide dialog if browser rejects native prompt
+      }
+    }
+    setInstallGuideOpen(true);
+  }, [deferredInstallPrompt, dismissInstallBanner, showToast]);
 
   useEffect(() => {
     const el = installDialogRef.current;
@@ -426,6 +525,17 @@ export function App() {
                   </button>
                 );
               })}
+
+              {!isStandaloneApp && (
+                <button
+                  type="button"
+                  onClick={() => void triggerInstallApp()}
+                  className="flex min-h-10 w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] font-medium text-[var(--ink-secondary)] transition hover:bg-black/[0.04] hover:text-[var(--ink-primary)]"
+                >
+                  <Download className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" aria-hidden="true" />
+                  Instal Aplikasi
+                </button>
+              )}
             </nav>
           ) : (
             <nav aria-label="Navigasi Pengguna" className="space-y-1">
@@ -441,6 +551,17 @@ export function App() {
                 <Tags className="h-4 w-4 text-[var(--brand-700)]" aria-hidden="true" />
                 Pricelist {activeProfile.role}
               </button>
+
+              {!isStandaloneApp && (
+                <button
+                  type="button"
+                  onClick={() => void triggerInstallApp()}
+                  className="flex min-h-10 w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] font-medium text-[var(--ink-secondary)] transition hover:bg-black/[0.04] hover:text-[var(--ink-primary)]"
+                >
+                  <Download className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" aria-hidden="true" />
+                  Instal Aplikasi
+                </button>
+              )}
             </nav>
           )}
         </div>
@@ -461,20 +582,6 @@ export function App() {
               {activeProfile.branch_name ? ` • ${activeProfile.branch_name}` : ''}
             </p>
           </div>
-
-          {!isStandaloneApp && (
-            <button
-              type="button"
-              onClick={() => {
-                setDrawerOpen(false);
-                setInstallGuideOpen(true);
-              }}
-              className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-[var(--brand-50)] px-3 py-1.5 text-xs font-semibold text-[var(--brand-700)] transition hover:bg-emerald-100"
-            >
-              <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
-              Pasang di HP / Tablet
-            </button>
-          )}
 
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -609,7 +716,9 @@ export function App() {
         <main
           id="main-content"
           tabIndex={-1}
-          className="w-full min-w-0 flex-1 space-y-4 px-4 py-5 sm:px-6 lg:px-8"
+          className={`w-full min-w-0 flex-1 space-y-4 px-4 py-5 sm:px-6 lg:px-8 ${
+            showPersistentInstallBanner ? 'pb-28 lg:pb-5' : ''
+          }`}
         >
           {dataError && (
             <div
@@ -788,6 +897,47 @@ export function App() {
           ) : null}
         </main>
       </div>
+
+      {/* Notifikasi Persisten Instal Aplikasi (HP & Tablet) — hanya tutup saat klik Instal atau Batal */}
+      {showPersistentInstallBanner && (
+        <aside
+          aria-label="Notifikasi instalasi aplikasi"
+          className="fixed inset-x-3 bottom-3 z-30 mx-auto max-w-md rounded-2xl border border-[var(--border-strong)] bg-white p-3.5 shadow-lg lg:hidden"
+        >
+          <div className="flex items-center gap-3">
+            <img
+              src="./icons/icon-192.png"
+              alt="Logo Eternal Pricelist"
+              className="h-11 w-11 shrink-0 rounded-xl border border-[var(--border-subtle)] bg-white p-0.5 object-contain"
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-[var(--ink-primary)]">
+                Instal Eternal Pricelist
+              </p>
+              <p className="mt-0.5 text-[11px] leading-snug text-[var(--ink-muted)]">
+                Pasang di layar utama HP/Tablet untuk akses cepat layar penuh.
+              </p>
+            </div>
+          </div>
+          <div className="mt-3 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={dismissInstallBanner}
+              className="min-h-9 rounded-xl border border-[var(--border-strong)] bg-white px-4 py-1.5 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={() => void triggerInstallApp()}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--brand-700)] px-4 py-1.5 text-xs font-bold text-white hover:bg-[var(--brand-600)]"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              Instal
+            </button>
+          </div>
+        </aside>
+      )}
 
       {/* Modal Panduan Pasang Aplikasi PWA di HP & Tablet */}
       <dialog
