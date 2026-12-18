@@ -686,7 +686,7 @@ export async function fetchHppChangeRequests(): Promise<HppChangeRequest[]> {
   }
 
   const selectCols =
-    'id, product_id, source, invoice_no, invoice_date, supplier_name, hpp_lama, hpp_baru, status, notes, created_at, reviewed_at, products(kode_barang, nama_produk, categories(name))';
+    'id, product_id, source, invoice_no, invoice_date, supplier_name, hpp_lama, hpp_baru, status, notes, created_at, reviewed_at, products(kode_barang, nama_produk, hpp_beli, categories(name))';
 
   // Ambil seluruh pengajuan PENDING tanpa batas 200 baris (paginasi 1000/halaman)
   const pendingRows: Array<Record<string, unknown>> = [];
@@ -719,9 +719,19 @@ export async function fetchHppChangeRequests(): Promise<HppChangeRequest[]> {
   return combined.map((row) => {
     const prod = (
       row as unknown as {
-        products?: { kode_barang: string; nama_produk: string; categories?: { name: string } | null } | null;
+        products?: {
+          kode_barang: string;
+          nama_produk: string;
+          hpp_beli?: number;
+          categories?: { name: string } | null;
+        } | null;
       }
     ).products;
+    const reqStatus = row.status as HppChangeRequest['status'];
+    const liveHppLama =
+      reqStatus === 'PENDING' && prod?.hpp_beli !== undefined && prod.hpp_beli !== null
+        ? Number(prod.hpp_beli)
+        : Number(row.hpp_lama);
     return {
       id: String(row.id),
       product_id: String(row.product_id),
@@ -732,9 +742,9 @@ export async function fetchHppChangeRequests(): Promise<HppChangeRequest[]> {
       invoice_no: (row.invoice_no as string | null) ?? null,
       invoice_date: (row.invoice_date as string | null) ?? null,
       supplier_name: (row.supplier_name as string | null) ?? null,
-      hpp_lama: Number(row.hpp_lama),
+      hpp_lama: liveHppLama,
       hpp_baru: Number(row.hpp_baru),
-      status: row.status as HppChangeRequest['status'],
+      status: reqStatus,
       notes: (row.notes as string | null) ?? null,
       created_at: String(row.created_at),
       reviewed_at: (row.reviewed_at as string | null) ?? null,
@@ -780,17 +790,24 @@ export async function approveAllHighestHppRequests(): Promise<number> {
     let count = 0;
     const nowIso = new Date().toISOString();
     for (const [productId, list] of pendingByProd.entries()) {
-      list.sort((a, b) => b.hpp_baru - a.hpp_baru);
-      const winner = list[0];
-      winner.status = 'APPROVED';
-      winner.reviewed_at = nowIso;
-      winner.notes = `${winner.notes ? `${winner.notes} • ` : ''}Disetujui (HPP Tertinggi)`;
+      const normalOnly = list.filter((r) => !(r.notes && r.notes.includes('[CEK SATUAN')));
+      const pool = normalOnly.length > 0 ? normalOnly : list;
+      pool.sort((a, b) => b.hpp_baru - a.hpp_baru);
+      const winner = pool[0];
       const prod = demoStore.products.find((p) => p.id === productId);
+      const currentHpp = prod ? Number(prod.hpp_beli) : winner.hpp_lama;
+      if (winner.hpp_baru <= currentHpp) continue;
+
+      winner.status = 'APPROVED';
+      winner.hpp_lama = currentHpp;
+      winner.reviewed_at = nowIso;
+      winner.notes = `${winner.notes ? `${winner.notes} • ` : ''}Disetujui (HPP Tertinggi > HPP Lama)`;
       if (prod) prod.hpp_beli = winner.hpp_baru;
-      for (let i = 1; i < list.length; i += 1) {
-        list[i].status = 'REJECTED';
-        list[i].reviewed_at = nowIso;
-        list[i].notes = `${list[i].notes ? `${list[i].notes} • ` : ''}Ditutup otomatis: dipilih harga tertinggi`;
+      for (const other of list) {
+        if (other.id === winner.id) continue;
+        other.status = 'REJECTED';
+        other.reviewed_at = nowIso;
+        other.notes = `${other.notes ? `${other.notes} • ` : ''}Ditutup otomatis: kalah tinggi dari Rp ${winner.hpp_baru}`;
       }
       count += 1;
     }
@@ -800,6 +817,29 @@ export async function approveAllHighestHppRequests(): Promise<number> {
   const { data, error } = await supabase.rpc('approve_all_highest_hpp');
   if (error) throw new Error(error.message);
   return Number((data as { approved_products?: number } | null)?.approved_products ?? 0);
+}
+
+export async function rejectAllLowerHppRequests(): Promise<number> {
+  if (!isSupabaseConfigured || !supabase) {
+    let count = 0;
+    const nowIso = new Date().toISOString();
+    for (const r of demoStore.requests) {
+      if (r.status !== 'PENDING') continue;
+      const prod = demoStore.products.find((p) => p.id === r.product_id);
+      const currentHpp = prod ? Number(prod.hpp_beli) : r.hpp_lama;
+      if (r.hpp_baru <= currentHpp) {
+        r.status = 'REJECTED';
+        r.reviewed_at = nowIso;
+        r.notes = `${r.notes ? `${r.notes} • ` : ''}Ditolak batch: di bawah/sama dengan HPP aktif`;
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  const { data, error } = await supabase.rpc('reject_all_lower_hpp');
+  if (error) throw new Error(error.message);
+  return Number((data as { rejected_count?: number } | null)?.rejected_count ?? 0);
 }
 
 export async function saveProductDetails(params: {

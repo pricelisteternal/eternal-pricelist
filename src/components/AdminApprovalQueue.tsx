@@ -4,6 +4,7 @@ import type { HppChangeRequest, HppRequestStatus } from '../types/pricing';
 import {
   approveAllHighestHppRequests,
   decideHppChangeRequest,
+  rejectAllLowerHppRequests,
 } from '../services/pricelistService';
 import {
   classifyHppChange,
@@ -43,34 +44,48 @@ export function AdminApprovalQueue({
   } | null>(null);
   const [decisionNotes, setDecisionNotes] = useState('');
   const [confirmBatchOpen, setConfirmBatchOpen] = useState(false);
+  const [confirmRejectLowerOpen, setConfirmRejectLowerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const notesId = useId();
   const tableCaptionId = useId();
 
-  const { maxPendingByProduct, highestIdByProduct, pendingProductCount } = useMemo(() => {
-    const maxMap = new Map<string, number>();
-    const winnerIdMap = new Map<string, string>();
+  const { highestRisingIdByProduct, risingProductCount, lowerPendingCount } = useMemo(() => {
     const hasNormalByProduct = new Set<string>();
+    const bestCandidateByProduct = new Map<string, HppChangeRequest>();
+    let lowerCount = 0;
+
     for (const r of requests) {
       if (r.status === 'PENDING' && !isUnitAnomalyNote(r.notes)) {
         hasNormalByProduct.add(r.product_id);
       }
     }
+
     for (const r of requests) {
       if (r.status !== 'PENDING') continue;
+      if (r.hpp_baru <= r.hpp_lama) {
+        lowerCount += 1;
+      }
       if (hasNormalByProduct.has(r.product_id) && isUnitAnomalyNote(r.notes)) continue;
-      const prevMax = maxMap.get(r.product_id) ?? -1;
-      if (r.hpp_baru > prevMax) {
-        maxMap.set(r.product_id, r.hpp_baru);
-        winnerIdMap.set(r.product_id, r.id);
+      const prev = bestCandidateByProduct.get(r.product_id);
+      if (!prev || r.hpp_baru > prev.hpp_baru) {
+        bestCandidateByProduct.set(r.product_id, r);
       }
     }
+
+    const risingWinnerIds = new Map<string, string>();
+    for (const [productId, winner] of bestCandidateByProduct.entries()) {
+      // Opsi A: hanya kandidat tertinggi yang benar-benar > HPP Lama yang berhak mendapat label & ACC Tertinggi
+      if (winner.hpp_baru > winner.hpp_lama) {
+        risingWinnerIds.set(productId, winner.id);
+      }
+    }
+
     return {
-      maxPendingByProduct: maxMap,
-      highestIdByProduct: winnerIdMap,
-      pendingProductCount: maxMap.size,
+      highestRisingIdByProduct: risingWinnerIds,
+      risingProductCount: risingWinnerIds.size,
+      lowerPendingCount: lowerCount,
     };
   }, [requests]);
 
@@ -201,11 +216,13 @@ export function AdminApprovalQueue({
             ? '-'
             : isUnitAnomalyNote(req.notes)
               ? 'Cek Satuan'
-              : highestIdByProduct.get(req.product_id) === req.id
-                ? 'Tertinggi'
-                : (maxPendingByProduct.get(req.product_id) ?? 0) > req.hpp_baru
-                  ? 'Di bawah tertinggi'
-                  : '-';
+              : highestRisingIdByProduct.get(req.product_id) === req.id
+                ? 'Tertinggi (> HPP Lama)'
+                : req.hpp_baru > req.hpp_lama
+                  ? 'Di bawah kandidat tertinggi'
+                  : req.hpp_baru < req.hpp_lama
+                    ? 'Di bawah HPP saat ini'
+                    : 'Sama dengan HPP saat ini';
 
         return {
           No: idx + 1,
@@ -257,7 +274,7 @@ export function AdminApprovalQueue({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {pendingProductCount > 0 && (
+          {risingProductCount > 0 && (
             <button
               type="button"
               disabled={loading || busy}
@@ -265,7 +282,19 @@ export function AdminApprovalQueue({
               className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-[var(--brand-700)] px-4 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[var(--brand-600)] disabled:opacity-50"
             >
               <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
-              ACC Semua Tertinggi ({pendingProductCount} Produk)
+              ACC Semua Tertinggi ({risingProductCount} Produk)
+            </button>
+          )}
+
+          {lowerPendingCount > 0 && (
+            <button
+              type="button"
+              disabled={loading || busy}
+              onClick={() => setConfirmRejectLowerOpen(true)}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-red-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-[var(--danger-600)] hover:bg-[var(--danger-50)] disabled:opacity-50"
+            >
+              <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              Tolak di Bawah HPP ({lowerPendingCount})
             </button>
           )}
 
@@ -524,18 +553,34 @@ export function AdminApprovalQueue({
                             Cek Satuan
                           </span>
                         )}
-                        {req.status === 'PENDING' && highestIdByProduct.get(req.product_id) === req.id && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--brand-50)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand-700)]">
-                            <TrendingUp className="h-2.5 w-2.5" aria-hidden="true" />
-                            Tertinggi
-                          </span>
-                        )}
                         {req.status === 'PENDING' &&
                           !isUnitAnomalyNote(req.notes) &&
-                          highestIdByProduct.get(req.product_id) !== req.id &&
-                          (maxPendingByProduct.get(req.product_id) ?? 0) > req.hpp_baru && (
+                          highestRisingIdByProduct.get(req.product_id) === req.id && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--brand-50)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand-700)]">
+                              <TrendingUp className="h-2.5 w-2.5" aria-hidden="true" />
+                              Tertinggi
+                            </span>
+                          )}
+                        {req.status === 'PENDING' &&
+                          !isUnitAnomalyNote(req.notes) &&
+                          highestRisingIdByProduct.get(req.product_id) !== req.id &&
+                          req.hpp_baru > req.hpp_lama && (
                             <span className="text-[10px] font-medium text-[var(--ink-muted)]">
-                              Di bawah tertinggi
+                              Di bawah kandidat tertinggi
+                            </span>
+                          )}
+                        {req.status === 'PENDING' &&
+                          !isUnitAnomalyNote(req.notes) &&
+                          req.hpp_baru < req.hpp_lama && (
+                            <span className="text-[10px] font-medium text-[var(--ink-muted)]">
+                              Di bawah HPP saat ini
+                            </span>
+                          )}
+                        {req.status === 'PENDING' &&
+                          !isUnitAnomalyNote(req.notes) &&
+                          req.hpp_baru === req.hpp_lama && (
+                            <span className="text-[10px] font-medium text-[var(--ink-muted)]">
+                              Sama dengan HPP saat ini
                             </span>
                           )}
                       </div>
@@ -651,8 +696,8 @@ export function AdminApprovalQueue({
 
       <ConfirmDialog
         open={confirmBatchOpen}
-        title={`ACC HPP Tertinggi (${pendingProductCount} Produk)?`}
-        description="Sistem akan memilih harga tertinggi per produk yang valid per Pcs (anomali [CEK SATUAN] dilewati otomatis bila ada kandidat wajar), langsung memperbarui Master HPP, dan menutup opsi yang lebih rendah pada produk yang sama."
+        title={`ACC HPP Tertinggi (${risingProductCount} Produk)?`}
+        description="Hanya produk yang memiliki HPP baru lebih tinggi dari HPP aktif saat ini yang akan disetujui (mengambil nilai tertinggi dan menutup opsi di bawahnya). Pengajuan yang di bawah HPP saat ini tidak akan ikut diturunkan."
         confirmLabel="Ya, ACC Semua Tertinggi"
         tone="primary"
         busy={busy}
@@ -664,9 +709,34 @@ export function AdminApprovalQueue({
             try {
               const count = await approveAllHighestHppRequests();
               setConfirmBatchOpen(false);
-              await onDecided(`${count} produk disetujui memakai HPP tertinggi.`);
+              await onDecided(`${count} produk disetujui memakai HPP tertinggi di atas HPP lama.`);
             } catch (err) {
               setErrorMsg(err instanceof Error ? err.message : 'Gagal menyetujui batch HPP.');
+            } finally {
+              setBusy(false);
+            }
+          })();
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmRejectLowerOpen}
+        title={`Tolak ${lowerPendingCount} Pengajuan di Bawah HPP?`}
+        description="Seluruh pengajuan dengan HPP Baru lebih rendah atau sama dengan HPP aktif saat ini akan ditolak otomatis. Harga jual & HPP aktif tidak akan berubah."
+        confirmLabel="Ya, Tolak yang Lebih Rendah"
+        tone="danger"
+        busy={busy}
+        onCancel={() => setConfirmRejectLowerOpen(false)}
+        onConfirm={() => {
+          void (async () => {
+            setBusy(true);
+            setErrorMsg(null);
+            try {
+              const count = await rejectAllLowerHppRequests();
+              setConfirmRejectLowerOpen(false);
+              await onDecided(`${count} pengajuan di bawah HPP aktif ditolak.`);
+            } catch (err) {
+              setErrorMsg(err instanceof Error ? err.message : 'Gagal menolak batch HPP rendah.');
             } finally {
               setBusy(false);
             }

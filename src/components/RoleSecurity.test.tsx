@@ -8,7 +8,9 @@ vi.mock('../lib/supabase', () => ({
 }));
 
 import App from '../App';
+import { AdminApprovalQueue } from './AdminApprovalQueue';
 import { resetDemoStore } from '../services/pricelistService';
+import type { HppChangeRequest } from '../types/pricing';
 
 describe('Role-based access control & approval workflow', () => {
   beforeEach(() => {
@@ -358,4 +360,78 @@ describe('Role-based access control & approval workflow', () => {
       window.matchMedia = origMatchMedia;
     }
   }, 15000);
+
+  it('Option A: marks Tertinggi only when HPP Baru > HPP Lama and labels lower proposals clearly', async () => {
+    const sampleRequests: HppChangeRequest[] = [
+      {
+        id: 'req-lower',
+        product_id: 'prod-1',
+        kode_barang: '100497',
+        nama_produk: '12 oz Datar 6 gr SA',
+        category_name: 'CUP',
+        source: 'ACCURATE_API',
+        invoice_no: 'PI.2026.12.00080',
+        invoice_date: '2026-12-18',
+        supplier_name: 'PT. Cipta Nur Abadi',
+        hpp_lama: 345,
+        hpp_baru: 335,
+        status: 'PENDING',
+        notes: 'Faktur 2000 PCS @ Rp 334,91 → bulat Rp 335/PCS',
+        created_at: '2026-12-18T05:00:00Z',
+        reviewed_at: null,
+      },
+      {
+        id: 'req-rising-low',
+        product_id: 'prod-2',
+        kode_barang: '100049',
+        nama_produk: '12 oz Oval 8 gr SA',
+        category_name: 'CUP',
+        source: 'ACCURATE_API',
+        invoice_no: 'PI.2026.12.00079',
+        invoice_date: '2026-12-17',
+        supplier_name: 'PT. Cipta Nur Abadi',
+        hpp_lama: 407,
+        hpp_baru: 409,
+        status: 'PENDING',
+        notes: 'Faktur 1000 PCS @ Rp 409/PCS',
+        created_at: '2026-12-17T05:00:00Z',
+        reviewed_at: null,
+      },
+      {
+        id: 'req-rising-max',
+        product_id: 'prod-2',
+        kode_barang: '100049',
+        nama_produk: '12 oz Oval 8 gr SA',
+        category_name: 'CUP',
+        source: 'ACCURATE_API',
+        invoice_no: 'PI.2026.12.00080',
+        invoice_date: '2026-12-18',
+        supplier_name: 'PT. Cipta Nur Abadi',
+        hpp_lama: 407,
+        hpp_baru: 411,
+        status: 'PENDING',
+        notes: 'Faktur 3000 PCS @ Rp 410,88 → bulat Rp 411/PCS',
+        created_at: '2026-12-18T05:00:00Z',
+        reviewed_at: null,
+      },
+    ];
+
+    render(
+      <AdminApprovalQueue
+        requests={sampleRequests}
+        loading={false}
+        onRefresh={async () => {}}
+        onDecided={async () => {}}
+      />
+    );
+
+    // Hanya 1 produk naik (> HPP Lama) yang masuk ACC Semua Tertinggi
+    expect(screen.getByRole('button', { name: /ACC Semua Tertinggi \(1 Produk\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Tolak di Bawah HPP \(1\)/i })).toBeInTheDocument();
+
+    // Tepat 1 badge Tertinggi (untuk 411), sementara 335 (< 345) bertuliskan Di bawah HPP saat ini
+    expect(screen.getAllByText(/^Tertinggi$/i)).toHaveLength(1);
+    expect(screen.getAllByText(/^Di bawah HPP saat ini$/i)).toHaveLength(1);
+    expect(screen.getAllByText(/^Di bawah kandidat tertinggi$/i)).toHaveLength(1);
+  });
 });
