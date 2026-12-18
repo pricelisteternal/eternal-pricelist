@@ -64,13 +64,10 @@ export function LoginView({ initialError = null, onSuccess }: LoginViewProps) {
             alt="Logo Eternal"
             className="mx-auto mb-3 h-12 w-auto object-contain"
           />
-          <p className="text-[11px] font-semibold tracking-widest text-[var(--ink-muted)] uppercase">
+          <h1 className="text-lg font-bold tracking-wider text-[var(--ink-primary)] uppercase">
             Eternal Pricelist
-          </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-[-0.025em] text-[var(--ink-primary)]">
-            Pricelist &amp; HPP
           </h1>
-          <p className="mt-1.5 text-sm text-[var(--ink-muted)]">
+          <p className="mt-1 text-sm text-[var(--ink-muted)]">
             Masuk dengan akun internal yang terdaftar
           </p>
         </div>
