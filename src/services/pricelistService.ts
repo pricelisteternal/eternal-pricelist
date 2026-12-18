@@ -3,6 +3,7 @@ import type {
   AccurateCategoryMapping,
   AccurateSecretStatus,
   AccurateSyncPreview,
+  AccurateWebhookLog,
   AppRole,
   Branch,
   Category,
@@ -1293,4 +1294,15 @@ export async function updateTeamMember(params: {
 
   if (error) throw new Error(await extractInvokeErrorMessage(error));
   if (data?.error) throw new Error(String(data.error));
+}
+
+export async function fetchAccurateWebhookLogs(limit = 8): Promise<AccurateWebhookLog[]> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  const { data, error } = await supabase
+    .from('accurate_webhook_logs')
+    .select('id, trigger_source, event_type, reference_no, queued_count, new_products_count, status, summary, created_at')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error || !data) return [];
+  return data as AccurateWebhookLog[];
 }

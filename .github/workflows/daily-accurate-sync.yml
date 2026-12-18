@@ -1,0 +1,32 @@
+name: Daily Accurate Sync Fallback
+
+on:
+  schedule:
+    # Setiap hari pukul 23:00 UTC (06:00 WIB) sebagai cadangan pengaman jika ada webhook terlewat
+    - cron: "0 23 * * *"
+  workflow_dispatch:
+
+jobs:
+  daily-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Accurate daily fallback sync
+        env:
+          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
+          WEBHOOK_SECRET: ${{ secrets.ACCURATE_WEBHOOK_SECRET }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$WEBHOOK_SECRET" ]; then
+            echo "Skipping daily sync: VITE_SUPABASE_URL or ACCURATE_WEBHOOK_SECRET not configured in GitHub Secrets yet."
+            exit 0
+          fi
+          HTTP_STATUS=$(curl -sS -o /tmp/sync_out.json -w "%{http_code}" \
+            -X POST "${SUPABASE_URL}/functions/v1/accurate-webhook" \
+            -H "Content-Type: application/json" \
+            -H "x-webhook-secret: ${WEBHOOK_SECRET}" \
+            -d '{"action":"daily_sync","lookbackDays":7}')
+          cat /tmp/sync_out.json
+          echo ""
+          if [ "$HTTP_STATUS" -lt 200 ] || [ "$HTTP_STATUS" -ge 300 ]; then
+            echo "Daily Accurate sync failed with HTTP $HTTP_STATUS"
+            exit 1
+          fi

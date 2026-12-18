@@ -13,6 +13,7 @@ import {
 import type {
   AccurateSecretStatus,
   AccurateSyncPreview,
+  AccurateWebhookLog,
   ParsedPurchaseCandidate,
   PricelistPayload,
   PricelistProduct,
@@ -20,6 +21,7 @@ import type {
 import {
   applyAccurateSync,
   fetchAccurateStatus,
+  fetchAccurateWebhookLogs,
   previewAccurateSync,
   saveProductDetails,
   submitHppChangeRequests,
@@ -75,11 +77,13 @@ export function AdminHppManager({
   const [accSource, setAccSource] = useState<'HIGHEST' | 'INVOICE' | 'AVG_COST'>('HIGHEST');
   const [accCutoffDate, setAccCutoffDate] = useState('2026-09-01');
   const [accPreview, setAccPreview] = useState<AccurateSyncPreview | null>(null);
+  const [webhookLogs, setWebhookLogs] = useState<AccurateWebhookLog[]>([]);
   const [showApiGuide, setShowApiGuide] = useState(false);
   const [accBusy, setAccBusy] = useState(false);
 
   useEffect(() => {
     void fetchAccurateStatus().then(setAccStatus);
+    void fetchAccurateWebhookLogs(8).then(setWebhookLogs);
   }, []);
 
   const searchId = useId();
@@ -443,9 +447,72 @@ export function AdminHppManager({
             <li>
               Pastikan kategori Accurate sudah dipetakan di menu <strong>Master Produk → Mapping Kategori</strong> agar barang non-jual (aset/biaya) terfilter otomatis.
             </li>
+            <li>
+              Untuk <strong>Auto-Sync Real-Time</strong>: aktifkan tab <strong>Webhook</strong> di <strong>account.accurate.id → Aplikasi Saya</strong>, isi Target URL <code>accurate-webhook</code> beserta parameter <code>?secret=...</code> dari Supabase Secrets, dan centang <strong>Barang</strong> + <strong>Faktur Pembelian</strong>. Semua perubahan otomatis masuk ke <strong>Approval Harga</strong> tanpa auto-ACC.
+            </li>
           </ol>
         </div>
       )}
+
+      {/* Riwayat Auto-Sync Webhook & Jadwal Cadangan Harian */}
+      <div className="apple-card space-y-3 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-[var(--ink-primary)]">
+              Auto-Sync Real-Time (Webhook Accurate + Jadwal Harian)
+            </h3>
+            <p className="text-xs text-[var(--ink-muted)]">
+              Faktur pembelian baru atau yang diedit di Accurate otomatis masuk ke{' '}
+              <strong>Approval Harga</strong> untuk diputuskan Administrator.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void fetchAccurateWebhookLogs(8).then(setWebhookLogs)}
+            className="rounded-xl border border-[var(--border-subtle)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+          >
+            Muat Log Terbaru
+          </button>
+        </div>
+
+        {webhookLogs.length === 0 ? (
+          <p className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3.5 py-2.5 text-xs text-[var(--ink-muted)]">
+            Belum ada riwayat webhook atau jadwal harian masuk. Setelah Target URL Webhook dipasang di portal Developer Accurate, setiap faktur/barang baru atau diedit otomatis tercatat di sini.
+          </p>
+        ) : (
+          <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-white">
+            {webhookLogs.map((log) => (
+              <div key={log.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        log.status === 'ERROR'
+                          ? 'bg-[var(--danger-50)] text-[var(--danger-600)]'
+                          : log.trigger_source === 'CRON'
+                            ? 'bg-blue-50 text-blue-700'
+                            : 'bg-[var(--brand-50)] text-[var(--brand-700)]'
+                      }`}
+                    >
+                      {log.trigger_source}
+                    </span>
+                    <span className="font-semibold text-[var(--ink-primary)]">{log.event_type}</span>
+                    {log.reference_no && (
+                      <span className="font-mono-code text-[11px] text-[var(--ink-muted)]">
+                        #{log.reference_no}
+                      </span>
+                    )}
+                  </div>
+                  {log.summary && <p className="mt-0.5 text-[var(--ink-secondary)]">{log.summary}</p>}
+                </div>
+                <span className="shrink-0 text-[11px] text-[var(--ink-muted)]">
+                  {new Date(log.created_at).toLocaleString('id-ID')}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Panel Sync API Accurate Online */}
       <div className="apple-card space-y-4 p-5">

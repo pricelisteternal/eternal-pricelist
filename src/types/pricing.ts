@@ -187,3 +187,15 @@ export interface ParsedPurchaseCandidate {
   supplier_name: string | null;
   matchedProduct?: PricelistProduct;
 }
+
+export interface AccurateWebhookLog {
+  id: string;
+  trigger_source: 'WEBHOOK' | 'CRON' | 'PING';
+  event_type: string;
+  reference_no: string | null;
+  queued_count: number;
+  new_products_count: number;
+  status: 'SUCCESS' | 'IGNORED' | 'ERROR';
+  summary: string | null;
+  created_at: string;
+}
