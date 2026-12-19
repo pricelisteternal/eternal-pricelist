@@ -847,8 +847,14 @@ export function App() {
                     <AdminApprovalQueue
                       requests={requests}
                       loading={loadingData}
+                      products={payload.products}
+                      categories={payload.categories}
                       onRefresh={() => loadWorkspaceData(profile)}
                       onDecided={async (msg) => {
+                        showToast(msg);
+                        await loadWorkspaceData(profile);
+                      }}
+                      onProductSaved={async (msg) => {
                         showToast(msg);
                         await loadWorkspaceData(profile);
                       }}

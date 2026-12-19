@@ -565,4 +565,47 @@ describe('Role-based access control & approval workflow', () => {
     expect(screen.getByText(/16 oz Lama Bulan Lalu/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /ACC Semua Tertinggi \(2 Produk\)/i })).toBeInTheDocument();
   });
+
+  it('allows ADMINISTRATOR to click product name in Approval Harga to open Edit Produk modal and save HPP directly', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const usernameInput = await screen.findByLabelText(/Username atau Email/i);
+    await user.type(usernameInput, 'admin');
+    await user.type(screen.getByLabelText(/^Password$/i), '123456');
+    await user.click(screen.getByRole('button', { name: /^Masuk$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /^Master Pricelist$/i })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Approval Harga/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/FP-2026-1201/i)).toBeInTheDocument();
+    });
+
+    // Klik nama produk di tabel Approval Harga -> membuka modal Edit Produk & HPP Manual
+    await user.click(screen.getByRole('button', { name: /Contoh Cup 10 oz Oval/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Edit Produk & HPP Manual/i })).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Referensi Antrean Faktur/i)).toBeInTheDocument();
+
+    const hppInput = screen.getByLabelText(/HPP Beli Manual \/ Modal/i);
+    await user.clear(hppInput);
+    await user.type(hppInput, '325');
+
+    await user.click(screen.getByRole('button', { name: /Simpan Perubahan/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Produk "Contoh Cup 10 oz Oval" langsung disimpan & aktif di Master\./i)
+      ).toBeInTheDocument();
+    });
+    // Tetap berada di tab Approval Harga & HPP Lama ikut terbarui menjadi Rp 325
+    expect(screen.getByRole('heading', { name: /^Approval Harga$/i })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getAllByText(/^Rp 325$/i).length).toBeGreaterThanOrEqual(1);
+    });
+  }, 15000);
 });

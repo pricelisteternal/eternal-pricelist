@@ -1,7 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   FolderTree,
-  Package,
   Plus,
   RefreshCw,
   Search,
@@ -14,10 +13,10 @@ import type {
 } from '../types/pricing';
 import {
   saveAccurateMapping,
-  saveProductDetails,
   syncAccurateCategories,
 } from '../services/pricelistService';
 import { formatNumber } from '../utils/pricing';
+import { ProductEditModal } from './ProductEditModal';
 
 interface AdminProductsManagerProps {
   payload: PricelistPayload;
@@ -44,40 +43,15 @@ export function AdminProductsManager({
   const [editingProduct, setEditingProduct] = useState<PricelistProduct | null>(null);
   const [mappingModalOpen, setMappingModalOpen] = useState(false);
 
-  const [kode, setKode] = useState('');
-  const [nama, setNama] = useState('');
-  const [categoryId, setCategoryId] = useState(payload.categories[0]?.id ?? '');
-  const [satuan, setSatuan] = useState('Pcs');
-  const [hppBeli, setHppBeli] = useState('0');
-  const [penyesuaianPasar, setPenyesuaianPasar] = useState('0');
-  const [konversiSatuan, setKonversiSatuan] = useState('1');
-  const [ongkirOverride, setOngkirOverride] = useState('');
-  const [isActive, setIsActive] = useState(true);
-
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [newAccCatName, setNewAccCatName] = useState('');
 
-  const productDialogRef = useRef<HTMLDialogElement>(null);
   const mappingDialogRef = useRef<HTMLDialogElement>(null);
 
   const searchInputId = useId();
-  const kodeId = useId();
-  const namaId = useId();
-  const catId = useId();
-  const satuanId = useId();
-  const hppId = useId();
-  const pasarId = useId();
-  const konvId = useId();
-  const ongkirId = useId();
   const newAccCatId = useId();
   const tableCaptionId = useId();
-
-  useEffect(() => {
-    if (!categoryId && payload.categories[0]?.id) {
-      setCategoryId(payload.categories[0].id);
-    }
-  }, [payload.categories, categoryId]);
 
   useEffect(() => {
     if (preselectedProduct) {
@@ -85,30 +59,6 @@ export function AdminProductsManager({
       onClearPreselected();
     }
   }, [preselectedProduct, onClearPreselected]);
-
-  useEffect(() => {
-    const el = productDialogRef.current;
-    if (!el) return;
-    if (productModalMode !== null && !el.open) {
-      if (typeof el.showModal === 'function') el.showModal();
-      else el.setAttribute('open', '');
-    } else if (productModalMode === null && el.open) {
-      if (typeof el.close === 'function') el.close();
-      else el.removeAttribute('open');
-    }
-  }, [productModalMode]);
-
-  useEffect(() => {
-    const el = productDialogRef.current;
-    if (!el) return;
-    const onClose = () => {
-      setProductModalMode(null);
-      setEditingProduct(null);
-      setModalError(null);
-    };
-    el.addEventListener('close', onClose);
-    return () => el.removeEventListener('close', onClose);
-  }, []);
 
   useEffect(() => {
     const el = mappingDialogRef.current;
@@ -159,86 +109,12 @@ export function AdminProductsManager({
 
   function openCreateProduct() {
     setEditingProduct(null);
-    setKode('');
-    setNama('');
-    setCategoryId(payload.categories[0]?.id ?? '');
-    setSatuan('Pcs');
-    setHppBeli('0');
-    setPenyesuaianPasar('0');
-    setKonversiSatuan('1');
-    setOngkirOverride('');
-    setIsActive(true);
-    setModalError(null);
     setProductModalMode('create');
   }
 
   function openEditProduct(p: PricelistProduct) {
     setEditingProduct(p);
-    setKode(p.kode_barang);
-    setNama(p.nama_produk);
-    setCategoryId(p.category_id);
-    setSatuan(p.satuan || 'Pcs');
-    setHppBeli(String(p.hpp_beli ?? 0));
-    setPenyesuaianPasar(String(p.penyesuaian_pasar_rp ?? 0));
-    setKonversiSatuan(String(p.konversi_satuan ?? 1));
-    setOngkirOverride(p.ongkir_override_rp !== null ? String(p.ongkir_override_rp) : '');
-    setIsActive(p.is_active);
-    setModalError(null);
     setProductModalMode('edit');
-  }
-
-  async function handleSaveProduct(e: React.FormEvent) {
-    e.preventDefault();
-    if (!kode.trim() || !nama.trim() || !categoryId) {
-      setModalError('Kode barang, nama produk, dan kategori wajib diisi.');
-      return;
-    }
-    const parsedHpp = Number(hppBeli);
-    const parsedPasar = Number(penyesuaianPasar || '0');
-    const parsedKonv = Number(konversiSatuan || '1');
-    const parsedOngkir = ongkirOverride.trim() === '' ? null : Number(ongkirOverride);
-
-    if (!Number.isFinite(parsedHpp) || parsedHpp < 0) {
-      setModalError('HPP Beli harus >= 0.');
-      return;
-    }
-    if (!Number.isFinite(parsedPasar)) {
-      setModalError('Penyesuaian pasar tidak valid.');
-      return;
-    }
-    if (!Number.isFinite(parsedKonv) || parsedKonv <= 0) {
-      setModalError('Konversi satuan harus lebih dari 0.');
-      return;
-    }
-    if (parsedOngkir !== null && (!Number.isFinite(parsedOngkir) || parsedOngkir < 0)) {
-      setModalError('Pengaman harga khusus tidak valid.');
-      return;
-    }
-
-    setBusy(true);
-    setModalError(null);
-    try {
-      await saveProductDetails({
-        id: editingProduct?.id,
-        kode_barang: kode.trim(),
-        nama_produk: nama.trim(),
-        category_id: categoryId,
-        satuan: satuan.trim() || 'Pcs',
-        hpp_beli: parsedHpp,
-        penyesuaian_pasar_rp: parsedPasar,
-        konversi_satuan: parsedKonv,
-        ongkir_override_rp: parsedOngkir,
-        is_active: isActive,
-      });
-      const label = nama.trim();
-      setProductModalMode(null);
-      setEditingProduct(null);
-      await onSaved(`Produk "${label}" langsung disimpan & aktif di Master.`);
-    } catch (err) {
-      setModalError(err instanceof Error ? err.message : 'Gagal menyimpan produk.');
-    } finally {
-      setBusy(false);
-    }
   }
 
   async function handleSyncCategoriesFromApi() {
@@ -275,19 +151,6 @@ export function AdminProductsManager({
       setBusy(false);
     }
   }
-
-  const selectedCategoryOngkir =
-    payload.categories.find((c) => c.id === categoryId)?.default_ongkir_rp ?? 0;
-  const previewOngkir =
-    ongkirOverride.trim() !== '' && Number.isFinite(Number(ongkirOverride))
-      ? Number(ongkirOverride)
-      : selectedCategoryOngkir;
-  const previewEffectiveHpp = Math.max(
-    0,
-    (Number(hppBeli) || 0) + (Number(penyesuaianPasar) || 0) + previewOngkir
-  );
-
-  const isEditMode = productModalMode === 'edit';
 
   return (
     <section aria-labelledby="products-heading" className="space-y-4">
@@ -495,239 +358,17 @@ export function AdminProductsManager({
       </div>
 
       {/* Modal Tambah / Edit Produk (Langsung Aktif Khusus Administrator) */}
-      <dialog
-        ref={productDialogRef}
-        aria-labelledby="product-modal-title"
-        onCancel={(e) => {
-          if (busy) e.preventDefault();
+      <ProductEditModal
+        open={productModalMode !== null}
+        mode={productModalMode ?? 'create'}
+        product={editingProduct}
+        categories={payload.categories}
+        onClose={() => {
+          setProductModalMode(null);
+          setEditingProduct(null);
         }}
-        onClick={(e) => {
-          if (e.target === productDialogRef.current && !busy) setProductModalMode(null);
-        }}
-      >
-        <form onSubmit={handleSaveProduct} className="space-y-4 p-6">
-          <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--brand-50)] text-[var(--brand-700)]">
-                <Package className="h-4 w-4" aria-hidden="true" />
-              </div>
-              <div>
-                <h3 id="product-modal-title" className="text-base font-bold text-[var(--ink-primary)]">
-                  {isEditMode ? 'Edit Produk & HPP Manual' : 'Tambah Produk Baru'}
-                </h3>
-                <p className="text-xs text-[var(--ink-muted)]">
-                  Perubahan oleh Administrator langsung memperbarui Master &amp; Pricelist.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              aria-label="Tutup modal produk"
-              disabled={busy}
-              onClick={() => setProductModalMode(null)}
-              className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)]"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-
-          {modalError && (
-            <div
-              role="alert"
-              className="rounded-xl border border-red-200 bg-[var(--danger-50)] p-3 text-xs font-semibold text-[var(--danger-600)]"
-            >
-              {modalError}
-            </div>
-          )}
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor={kodeId} className="mb-1 block text-xs font-semibold">
-                Kode Barang <span aria-hidden="true">*</span>
-              </label>
-              <input
-                id={kodeId}
-                type="text"
-                required
-                value={kode}
-                onChange={(e) => setKode(e.target.value)}
-                placeholder="100272"
-                className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-3 py-2 text-sm focus:bg-white"
-              />
-            </div>
-
-            <div>
-              <label htmlFor={catId} className="mb-1 block text-xs font-semibold">
-                Kategori Web <span aria-hidden="true">*</span>
-              </label>
-              <select
-                id={catId}
-                value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
-                className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2 text-sm"
-              >
-                {payload.categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor={namaId} className="mb-1 block text-xs font-semibold">
-              Nama Produk <span aria-hidden="true">*</span>
-            </label>
-            <input
-              id={namaId}
-              type="text"
-              required
-              value={nama}
-              onChange={(e) => setNama(e.target.value)}
-              placeholder="Cup 12 oz Datar 8 gr"
-              className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-3 py-2 text-sm focus:bg-white"
-            />
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor={hppId} className="mb-1 block text-xs font-semibold">
-                HPP Beli Manual / Modal (Rp)
-              </label>
-              <input
-                id={hppId}
-                type="number"
-                min={0}
-                step="any"
-                value={hppBeli}
-                onChange={(e) => setHppBeli(e.target.value)}
-                className="tabular-nums min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-3 py-2 text-right text-sm font-bold focus:bg-white"
-              />
-            </div>
-
-            <div>
-              <label htmlFor={pasarId} className="mb-1 block text-xs font-semibold text-amber-800">
-                Penyesuaian Pasar (+/- Rp)
-              </label>
-              <input
-                id={pasarId}
-                type="number"
-                step="any"
-                value={penyesuaianPasar}
-                onChange={(e) => setPenyesuaianPasar(e.target.value)}
-                placeholder="0"
-                className="tabular-nums min-h-10 w-full rounded-xl border border-amber-300 bg-amber-50/40 px-3 py-2 text-right text-sm font-bold focus:bg-white"
-              />
-            </div>
-          </div>
-
-          <div className="rounded-xl bg-[var(--bg-subtle)] px-3.5 py-2.5 text-xs flex items-center justify-between">
-            <span className="text-[var(--ink-muted)]">
-              Preview HPP Efektif (+ Pengaman Harga {formatNumber(previewOngkir)}):
-            </span>
-            <strong className="tabular-nums text-sm text-[var(--danger-600)]">
-              Rp {formatNumber(previewEffectiveHpp)}
-            </strong>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div>
-              <label htmlFor={satuanId} className="mb-1 block text-xs font-semibold">
-                Satuan Jual
-              </label>
-              <input
-                id={satuanId}
-                type="text"
-                value={satuan}
-                onChange={(e) => setSatuan(e.target.value)}
-                className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-3 py-2 text-sm focus:bg-white"
-              />
-            </div>
-
-            <div>
-              <label htmlFor={konvId} className="mb-1 block text-xs font-semibold">
-                Isi Beli (Pcs)
-              </label>
-              <input
-                id={konvId}
-                type="number"
-                min={0.01}
-                step="any"
-                value={konversiSatuan}
-                onChange={(e) => setKonversiSatuan(e.target.value)}
-                title="Default 1 karena 98% pembelian sudah in Pcs"
-                className="tabular-nums min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-3 py-2 text-right text-sm focus:bg-white"
-              />
-            </div>
-
-            <div>
-              <label htmlFor={ongkirId} className="mb-1 block text-xs font-semibold">
-                Pengaman Harga Khusus
-              </label>
-              <input
-                id={ongkirId}
-                type="number"
-                min={0}
-                step="any"
-                value={ongkirOverride}
-                onChange={(e) => setOngkirOverride(e.target.value)}
-                placeholder={`Default ${selectedCategoryOngkir}`}
-                className="tabular-nums min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-page)] px-3 py-2 text-right text-sm focus:bg-white"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] px-3.5 py-2.5">
-            <div>
-              <p className="text-xs font-bold text-[var(--ink-primary)]">Status Produk</p>
-              <p className="text-[11px] text-[var(--ink-muted)]">
-                Hanya produk aktif yang muncul di Sales &amp; CRM.
-              </p>
-            </div>
-            <div className="flex gap-1 rounded-xl bg-[var(--bg-subtle)] p-1">
-              <button
-                type="button"
-                aria-pressed={isActive}
-                onClick={() => setIsActive(true)}
-                className={`rounded-lg px-3 py-1 text-xs font-semibold ${
-                  isActive ? 'bg-white text-[var(--brand-700)] shadow-xs' : 'text-[var(--ink-muted)]'
-                }`}
-              >
-                Aktif
-              </button>
-              <button
-                type="button"
-                aria-pressed={!isActive}
-                onClick={() => setIsActive(false)}
-                className={`rounded-lg px-3 py-1 text-xs font-semibold ${
-                  !isActive ? 'bg-white text-[var(--danger-600)] shadow-xs' : 'text-[var(--ink-muted)]'
-                }`}
-              >
-                Nonaktif
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setProductModalMode(null)}
-              className="min-h-10 rounded-xl border border-[var(--border-strong)] bg-white px-4 py-2 text-xs font-semibold"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              disabled={busy}
-              className="min-h-10 rounded-xl bg-[var(--brand-700)] px-5 py-2 text-xs font-bold text-white hover:bg-[var(--brand-600)] disabled:opacity-50"
-            >
-              {busy ? 'Menyimpan...' : isEditMode ? 'Simpan Perubahan' : 'Simpan Produk'}
-            </button>
-          </div>
-        </form>
-      </dialog>
+        onSaved={onSaved}
+      />
 
       {/* Modal Mapping Kategori Accurate */}
       <dialog

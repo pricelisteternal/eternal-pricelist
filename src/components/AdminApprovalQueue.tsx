@@ -1,6 +1,11 @@
 import { useId, useMemo, useState } from 'react';
 import { CheckCircle2, Clock, Download, RefreshCw, Search, TrendingUp, XCircle } from 'lucide-react';
-import type { HppChangeRequest, HppRequestStatus } from '../types/pricing';
+import type {
+  Category,
+  HppChangeRequest,
+  HppRequestStatus,
+  PricelistProduct,
+} from '../types/pricing';
 import {
   approveAllHighestHppRequests,
   approveAllLowerHppRequests,
@@ -18,6 +23,7 @@ import {
   summarizeHppRequests,
 } from '../utils/pricing';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ProductEditModal, type ProductApprovalContext } from './ProductEditModal';
 
 function isUnitAnomalyNote(notes: string | null | undefined): boolean {
   return Boolean(notes && notes.includes('[CEK SATUAN'));
@@ -57,18 +63,69 @@ function formatShortDateLabel(isoDate: string): string {
 interface AdminApprovalQueueProps {
   requests: HppChangeRequest[];
   loading: boolean;
+  products?: PricelistProduct[];
+  categories?: Category[];
   onRefresh: () => Promise<void>;
   onDecided: (message: string) => Promise<void>;
+  onProductSaved?: (message: string) => Promise<void>;
 }
 
 export function AdminApprovalQueue({
   requests,
   loading,
+  products,
+  categories,
   onRefresh,
   onDecided,
+  onProductSaved,
 }: AdminApprovalQueueProps) {
   const todayIso = useMemo(() => getJakartaTodayIso(), []);
   const sevenDaysAgoIso = useMemo(() => shiftIsoDays(todayIso, -6), [todayIso]);
+
+  const [editingTarget, setEditingTarget] = useState<{
+    product: PricelistProduct;
+    context: ProductApprovalContext;
+  } | null>(null);
+
+  const productMap = useMemo(
+    () => new Map((products ?? []).map((p) => [p.id, p])),
+    [products]
+  );
+  const canOpenProductModal = (categories?.length ?? 0) > 0;
+
+  function openProductEditor(req: HppChangeRequest) {
+    if (!canOpenProductModal) return;
+    const matched = productMap.get(req.product_id);
+    const fallbackCategoryId =
+      categories?.find((c) => c.name === req.category_name)?.id ?? categories?.[0]?.id ?? '';
+    const targetProduct: PricelistProduct = matched ?? {
+      id: req.product_id,
+      kode_barang: req.kode_barang ?? '',
+      nama_produk: req.nama_produk ?? '',
+      category_id: fallbackCategoryId,
+      category_name: req.category_name ?? '',
+      satuan: 'Pcs',
+      hpp_beli: req.hpp_lama,
+      penyesuaian_pasar_rp: 0,
+      konversi_satuan: 1,
+      ongkir_override_rp: null,
+      ongkir_efektif_rp: 0,
+      hpp_efektif: req.hpp_lama,
+      nilai_satuan_accurate: req.nilai_satuan_accurate ?? 0,
+      is_active: true,
+      tiers: [],
+    };
+    setEditingTarget({
+      product: targetProduct,
+      context: {
+        hppLama: req.hpp_lama,
+        nilaiSatuan: req.nilai_satuan_accurate ?? matched?.nilai_satuan_accurate ?? 0,
+        hppBaru: req.hpp_baru,
+        invoiceNo: req.invoice_no,
+        supplierName: req.supplier_name,
+      },
+    });
+  }
 
   const [statusFilter, setStatusFilter] = useState<'ALL' | HppRequestStatus>('PENDING');
   const [deltaFilter, setDeltaFilter] = useState<'ALL' | 'UP' | 'DOWN' | 'NEW'>('ALL');
@@ -846,15 +903,32 @@ export function AdminApprovalQueue({
                             className="mt-1 h-4 w-4 shrink-0 cursor-pointer rounded border-[var(--border-strong)] accent-[var(--brand-700)]"
                           />
                         )}
-                        <div className="flex flex-col gap-0.5">
-                          <span className="text-sm font-bold text-[var(--ink-primary)]">
-                            {req.nama_produk ?? req.product_id}
-                          </span>
-                          <span className="text-xs text-[var(--ink-muted)]">
-                            <span className="font-mono-code">{req.kode_barang}</span> •{' '}
-                            {req.category_name ?? '-'}
-                          </span>
-                        </div>
+                        {canOpenProductModal ? (
+                          <button
+                            type="button"
+                            onClick={() => openProductEditor(req)}
+                            title="Klik untuk edit produk & isi HPP manual"
+                            className="group flex flex-col items-start gap-0.5 text-left"
+                          >
+                            <span className="text-sm font-bold text-[var(--ink-primary)] group-hover:text-[var(--brand-700)] group-hover:underline">
+                              {req.nama_produk ?? req.product_id}
+                            </span>
+                            <span className="text-xs text-[var(--ink-muted)]">
+                              <span className="font-mono-code">{req.kode_barang}</span> •{' '}
+                              {req.category_name ?? '-'}
+                            </span>
+                          </button>
+                        ) : (
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-sm font-bold text-[var(--ink-primary)]">
+                              {req.nama_produk ?? req.product_id}
+                            </span>
+                            <span className="text-xs text-[var(--ink-muted)]">
+                              <span className="font-mono-code">{req.kode_barang}</span> •{' '}
+                              {req.category_name ?? '-'}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </th>
                     <td data-label="Sumber & Faktur" className="text-left whitespace-normal">
@@ -1232,6 +1306,19 @@ export function AdminApprovalQueue({
           />
         </div>
       </ConfirmDialog>
+
+      <ProductEditModal
+        open={Boolean(editingTarget)}
+        mode="edit"
+        product={editingTarget?.product ?? null}
+        categories={categories ?? []}
+        approvalContext={editingTarget?.context ?? null}
+        onClose={() => setEditingTarget(null)}
+        onSaved={async (msg) => {
+          setEditingTarget(null);
+          await (onProductSaved ? onProductSaved(msg) : onDecided(msg));
+        }}
+      />
     </section>
   );
 }
