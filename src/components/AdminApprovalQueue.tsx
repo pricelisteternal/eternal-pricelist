@@ -4,13 +4,16 @@ import type { HppChangeRequest, HppRequestStatus } from '../types/pricing';
 import {
   approveAllHighestHppRequests,
   approveAllLowerHppRequests,
+  approveAllNewProductsHppRequests,
   decideHppChangeRequest,
   decideSelectedHppRequests,
   rejectAllLowerHppRequests,
 } from '../services/pricelistService';
 import {
+  ceilRupiah,
   classifyHppChange,
   formatNumber,
+  formatRupiah,
   formatUnitCost,
   summarizeHppRequests,
 } from '../utils/pricing';
@@ -80,6 +83,7 @@ export function AdminApprovalQueue({
   } | null>(null);
   const [decisionNotes, setDecisionNotes] = useState('');
   const [confirmBatchOpen, setConfirmBatchOpen] = useState(false);
+  const [confirmNewProductsOpen, setConfirmNewProductsOpen] = useState(false);
   const [confirmApproveLowerOpen, setConfirmApproveLowerOpen] = useState(false);
   const [confirmRejectLowerOpen, setConfirmRejectLowerOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -146,6 +150,7 @@ export function AdminApprovalQueue({
   const {
     highestRisingIdByProduct,
     risingProductCount,
+    newProductCount,
     lowerOnlyProductCount,
     lowerPendingCount,
     pendingIdsSet,
@@ -166,7 +171,7 @@ export function AdminApprovalQueue({
 
     for (const r of dateScopedRequests) {
       if (r.status !== 'PENDING') continue;
-      if (r.hpp_baru <= r.hpp_lama) {
+      if (r.hpp_lama > 0 && r.hpp_baru <= r.hpp_lama) {
         lowerCount += 1;
       }
       if (hasNormalByProduct.has(r.product_id) && isUnitAnomalyNote(r.notes)) continue;
@@ -177,11 +182,21 @@ export function AdminApprovalQueue({
     }
 
     const risingWinnerIds = new Map<string, string>();
+    let newProdCount = 0;
     let lowerProdCount = 0;
     for (const [productId, winner] of bestCandidateByProduct.entries()) {
-      const nilaiSatuan = winner.nilai_satuan_accurate ?? 0;
-      // Pola 2B (Pilihan 1): wajib HPP Baru > Nilai Satuan agar layak ikut ACC massal
-      if (winner.hpp_baru <= nilaiSatuan) continue;
+      const nilaiSatuan = ceilRupiah(winner.nilai_satuan_accurate ?? 0);
+
+      // Opsi X: Produk Baru (HPP Lama = 0) dipisah dari ACC Semua Tertinggi
+      if (winner.hpp_lama <= 0) {
+        if (winner.hpp_baru > 0 && (nilaiSatuan <= 0 || winner.hpp_baru > nilaiSatuan)) {
+          newProdCount += 1;
+        }
+        continue;
+      }
+
+      // Produk existing (HPP Lama > 0): WAJIB Nilai Satuan > 0 DAN HPP Baru > Nilai Satuan
+      if (nilaiSatuan <= 0 || winner.hpp_baru <= nilaiSatuan) continue;
 
       if (winner.hpp_baru > winner.hpp_lama) {
         risingWinnerIds.set(productId, winner.id);
@@ -193,6 +208,7 @@ export function AdminApprovalQueue({
     return {
       highestRisingIdByProduct: risingWinnerIds,
       risingProductCount: risingWinnerIds.size,
+      newProductCount: newProdCount,
       lowerOnlyProductCount: lowerProdCount,
       lowerPendingCount: lowerCount,
       pendingIdsSet: pendingSet,
@@ -352,22 +368,27 @@ export function AdminApprovalQueue({
               : kind === 'DOWN'
                 ? 'Turun HPP'
                 : 'Tetap';
-        const nilaiSatuan = req.nilai_satuan_accurate ?? 0;
+        const nilaiSatuan = ceilRupiah(req.nilai_satuan_accurate ?? 0);
+        const missingNilaiSatuan = req.hpp_lama > 0 && nilaiSatuan <= 0;
         const belowNilaiSatuan = nilaiSatuan > 0 && req.hpp_baru <= nilaiSatuan;
         const priorityLabel =
           req.status !== 'PENDING'
             ? '-'
             : isUnitAnomalyNote(req.notes)
               ? 'Cek Satuan'
-              : belowNilaiSatuan
-                ? 'Di bawah/sama Nilai Satuan'
-                : highestRisingIdByProduct.get(req.product_id) === req.id
-                  ? 'Tertinggi (> HPP Lama & > Nilai Satuan)'
-                  : req.hpp_baru > req.hpp_lama
-                    ? 'Di bawah kandidat tertinggi'
-                    : req.hpp_baru < req.hpp_lama
-                      ? 'Di bawah HPP Lama (> Nilai Satuan)'
-                      : 'Sama dengan HPP Lama';
+              : missingNilaiSatuan
+                ? 'Nilai Satuan Kosong'
+                : belowNilaiSatuan
+                  ? 'Di bawah/sama Nilai Satuan'
+                  : highestRisingIdByProduct.get(req.product_id) === req.id
+                    ? 'Tertinggi (> HPP Lama & > Nilai Satuan)'
+                    : req.hpp_lama <= 0
+                      ? 'Produk Baru (dari 0)'
+                      : req.hpp_baru > req.hpp_lama
+                        ? 'Di bawah kandidat tertinggi'
+                        : req.hpp_baru < req.hpp_lama
+                          ? 'Di bawah HPP Lama (> Nilai Satuan)'
+                          : 'Sama dengan HPP Lama';
 
         return {
           No: idx + 1,
@@ -429,6 +450,18 @@ export function AdminApprovalQueue({
             >
               <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
               ACC Semua Tertinggi ({risingProductCount} Produk)
+            </button>
+          )}
+
+          {newProductCount > 0 && (
+            <button
+              type="button"
+              disabled={loading || busy}
+              onClick={() => setConfirmNewProductsOpen(true)}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-sky-600 bg-sky-50 px-3.5 py-1.5 text-xs font-bold text-sky-900 hover:bg-sky-100 disabled:opacity-50"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              ACC Produk Baru ({newProductCount} Produk)
             </button>
           )}
 
@@ -795,8 +828,10 @@ export function AdminApprovalQueue({
                 const diff = req.hpp_baru - req.hpp_lama;
                 const diffPct =
                   req.hpp_lama > 0 ? ((diff / req.hpp_lama) * 100).toFixed(1) : null;
-                const nilaiSatuan = req.nilai_satuan_accurate ?? 0;
+                const nilaiSatuan = ceilRupiah(req.nilai_satuan_accurate ?? 0);
+                const isMissingNilaiSatuan = req.hpp_lama > 0 && nilaiSatuan <= 0;
                 const isBelowOrEqualNilaiSatuan = nilaiSatuan > 0 && req.hpp_baru <= nilaiSatuan;
+                const isNewFromZero = req.hpp_lama <= 0 && req.hpp_baru > 0;
 
                 return (
                   <tr key={req.id}>
@@ -846,7 +881,7 @@ export function AdminApprovalQueue({
                       {formatUnitCost(req.hpp_lama)}
                     </td>
                     <td data-label="Nilai Satuan" className="font-medium text-slate-700">
-                      {nilaiSatuan > 0 ? formatUnitCost(nilaiSatuan) : '—'}
+                      {nilaiSatuan > 0 ? formatRupiah(nilaiSatuan) : '—'}
                     </td>
                     <td data-label="HPP Baru" className="font-bold text-[var(--ink-primary)]">
                       <div className="flex flex-col items-end gap-0.5">
@@ -858,6 +893,14 @@ export function AdminApprovalQueue({
                         )}
                         {req.status === 'PENDING' &&
                           !isUnitAnomalyNote(req.notes) &&
+                          isMissingNilaiSatuan && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                              ⚠ Nilai Satuan Kosong
+                            </span>
+                          )}
+                        {req.status === 'PENDING' &&
+                          !isUnitAnomalyNote(req.notes) &&
+                          !isMissingNilaiSatuan &&
                           isBelowOrEqualNilaiSatuan && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-800">
                               ⚠ ≤ Nilai Satuan
@@ -865,6 +908,7 @@ export function AdminApprovalQueue({
                           )}
                         {req.status === 'PENDING' &&
                           !isUnitAnomalyNote(req.notes) &&
+                          !isMissingNilaiSatuan &&
                           !isBelowOrEqualNilaiSatuan &&
                           highestRisingIdByProduct.get(req.product_id) === req.id && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-[var(--brand-50)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand-700)]">
@@ -875,6 +919,16 @@ export function AdminApprovalQueue({
                         {req.status === 'PENDING' &&
                           !isUnitAnomalyNote(req.notes) &&
                           !isBelowOrEqualNilaiSatuan &&
+                          isNewFromZero && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-900">
+                              Produk Baru
+                            </span>
+                          )}
+                        {req.status === 'PENDING' &&
+                          !isUnitAnomalyNote(req.notes) &&
+                          !isMissingNilaiSatuan &&
+                          !isBelowOrEqualNilaiSatuan &&
+                          !isNewFromZero &&
                           highestRisingIdByProduct.get(req.product_id) !== req.id &&
                           req.hpp_baru > req.hpp_lama && (
                             <span className="text-[10px] font-medium text-[var(--ink-muted)]">
@@ -883,7 +937,9 @@ export function AdminApprovalQueue({
                           )}
                         {req.status === 'PENDING' &&
                           !isUnitAnomalyNote(req.notes) &&
+                          !isMissingNilaiSatuan &&
                           !isBelowOrEqualNilaiSatuan &&
+                          !isNewFromZero &&
                           req.hpp_baru < req.hpp_lama && (
                             <span className="text-[10px] font-medium text-[var(--ink-muted)]">
                               Di bawah HPP Lama
@@ -891,7 +947,9 @@ export function AdminApprovalQueue({
                           )}
                         {req.status === 'PENDING' &&
                           !isUnitAnomalyNote(req.notes) &&
+                          !isMissingNilaiSatuan &&
                           !isBelowOrEqualNilaiSatuan &&
+                          !isNewFromZero &&
                           req.hpp_baru === req.hpp_lama && (
                             <span className="text-[10px] font-medium text-[var(--ink-muted)]">
                               Sama dengan HPP Lama
@@ -1011,7 +1069,7 @@ export function AdminApprovalQueue({
       <ConfirmDialog
         open={confirmBatchOpen}
         title={`ACC HPP Tertinggi (${risingProductCount} Produk)?`}
-        description={`Berlaku untuk periode ${dateScopeLabel}. Hanya produk yang memiliki HPP Baru lebih tinggi dari HPP Lama sekaligus lebih tinggi dari Nilai Satuan Accurate yang akan disetujui (mengambil nilai tertinggi). Baris di bawah/sama dengan Nilai Satuan atau di luar periode ini tidak disentuh.`}
+        description={`Berlaku untuk periode ${dateScopeLabel}. Hanya produk existing (HPP Lama > 0) yang memiliki Nilai Satuan > 0 serta HPP Baru lebih tinggi dari HPP Lama dan Nilai Satuan yang akan disetujui (produk baru Rp 0 dipisah ke ACC Produk Baru).`}
         confirmLabel="Ya, ACC Semua Tertinggi"
         tone="primary"
         busy={busy}
@@ -1028,6 +1086,31 @@ export function AdminApprovalQueue({
               );
             } catch (err) {
               setErrorMsg(err instanceof Error ? err.message : 'Gagal menyetujui batch HPP.');
+            } finally {
+              setBusy(false);
+            }
+          })();
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmNewProductsOpen}
+        title={`ACC Produk Baru (${newProductCount} Produk)?`}
+        description={`Berlaku untuk periode ${dateScopeLabel}. Khusus produk baru dengan HPP Lama Rp 0 (memakai nilai faktur tertinggi bila ada > 1 faktur, dan melewati baris yang ≤ Nilai Satuan bila ada).`}
+        confirmLabel="Ya, ACC Produk Baru"
+        tone="primary"
+        busy={busy}
+        onCancel={() => setConfirmNewProductsOpen(false)}
+        onConfirm={() => {
+          void (async () => {
+            setBusy(true);
+            setErrorMsg(null);
+            try {
+              const count = await approveAllNewProductsHppRequests({ dateFrom, dateTo });
+              setConfirmNewProductsOpen(false);
+              await onDecided(`${count} produk baru disetujui (${dateScopeLabel}).`);
+            } catch (err) {
+              setErrorMsg(err instanceof Error ? err.message : 'Gagal menyetujui produk baru.');
             } finally {
               setBusy(false);
             }

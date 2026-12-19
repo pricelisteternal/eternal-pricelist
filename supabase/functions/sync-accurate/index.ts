@@ -727,9 +727,36 @@ Deno.serve(async (req) => {
 
       const newProducts: Array<Record<string, unknown>> = [];
       const hppChanges: Array<Record<string, unknown>> = [];
-      const nilaiSatuanUpdates: Array<{ id: string; nilai_satuan_accurate: number }> = [];
+      const productMetaUpdates: Array<{ id: string; patch: Record<string, unknown> }> = [];
       let skippedByCategory = 0;
       let unchangedCount = 0;
+
+      // Fallback get-nearest-cost hanya untuk barang termapping dengan balanceUnitCost = 0 yang perlu Nilai Satuan
+      const zeroCostMappedItems = activeItems.filter((item) => {
+        if (item.suspended) return false;
+        const accCatName = String(item.itemCategory?.name ?? '').trim().toUpperCase();
+        if (!activeMapByAccName.has(accCatName)) return false;
+        if (Number(item.balanceUnitCost ?? item.avgCost ?? item.cost ?? 0) > 0) return false;
+        const existing = prodByAccId.get(item.id) ?? prodByKode.get(item.no.trim().toUpperCase());
+        return !existing || Number(existing.nilai_satuan_accurate ?? 0) <= 0;
+      });
+      const nearestByItemNo = new Map<string, number>();
+      for (let i = 0; i < Math.min(zeroCostMappedItems.length, 80); i += 8) {
+        const batch = zeroCostMappedItems.slice(i, i + 8);
+        const resList = await Promise.all(
+          batch.map((it) =>
+            acc
+              .get(`/item/get-nearest-cost.do?itemNo=${encodeURIComponent(it.no.trim())}`)
+              .catch(() => null)
+          )
+        );
+        batch.forEach((it, idx) => {
+          const val = Number((resList[idx] as { d?: { cost?: number } } | null)?.d?.cost ?? 0);
+          if (Number.isFinite(val) && val > 0) {
+            nearestByItemNo.set(it.no.trim().toUpperCase(), val);
+          }
+        });
+      }
 
       for (const item of activeItems) {
         if (item.suspended) continue;
@@ -744,19 +771,29 @@ Deno.serve(async (req) => {
         const existing = prodByAccId.get(item.id) ?? prodByKode.get(item.no.trim().toUpperCase());
         const conv = Number(existing?.konversi_satuan ?? 1) || 1;
         const baseUnitLabel = String(item.unit1?.name ?? 'Pcs').trim();
-        const rawAvgPerUnit = Number(item.balanceUnitCost ?? item.avgCost ?? item.cost ?? 0) / conv;
-        const nilaiSatuanAccurate = roundHpp2(rawAvgPerUnit);
+        const rawAvgVal =
+          Number(item.balanceUnitCost ?? item.avgCost ?? item.cost ?? 0) ||
+          nearestByItemNo.get(item.no.trim().toUpperCase()) ||
+          0;
+        const rawAvgPerUnit = rawAvgVal / conv;
+        const nilaiSatuanAccurate = ceilHpp1(rawAvgPerUnit);
         const avgUnitHpp = ceilHpp1(rawAvgPerUnit);
         const currentHpp = ceilHpp1(Number(existing?.hpp_beli ?? 0));
 
-        if (
-          existing &&
-          Math.abs(nilaiSatuanAccurate - Number(existing.nilai_satuan_accurate ?? 0)) >= 0.01
-        ) {
-          nilaiSatuanUpdates.push({
-            id: existing.id,
-            nilai_satuan_accurate: nilaiSatuanAccurate,
-          });
+        if (existing) {
+          const patch: Record<string, unknown> = {};
+          if (nilaiSatuanAccurate > 0 && Math.abs(nilaiSatuanAccurate - Number(existing.nilai_satuan_accurate ?? 0)) >= 1) {
+            patch.nilai_satuan_accurate = nilaiSatuanAccurate;
+          }
+          if (item.name && item.name.trim() && item.name.trim() !== existing.nama_produk) {
+            patch.nama_produk = item.name.trim();
+          }
+          if (!existing.accurate_item_id) {
+            patch.accurate_item_id = item.id;
+          }
+          if (Object.keys(patch).length > 0) {
+            productMetaUpdates.push({ id: existing.id, patch });
+          }
         }
 
         // Convert invoice candidates to per-Pcs & CEIL Rp 1, deduplicate per (vendor, rounded unitHpp), keeping newest invoice
@@ -944,16 +981,11 @@ Deno.serve(async (req) => {
         }
       }
 
-      // Perbarui nilai_satuan_accurate terbaru dari Barang & Jasa Accurate (tanpa mengubah HPP jual)
-      for (let i = 0; i < nilaiSatuanUpdates.length; i += 10) {
-        const chunk = nilaiSatuanUpdates.slice(i, i + 10);
+      // Perbarui nilai_satuan_accurate & nama_produk terbaru dari Barang & Jasa Accurate (tanpa mengubah HPP jual)
+      for (let i = 0; i < productMetaUpdates.length; i += 10) {
+        const chunk = productMetaUpdates.slice(i, i + 10);
         await Promise.all(
-          chunk.map((u) =>
-            adminClient
-              .from('products')
-              .update({ nilai_satuan_accurate: u.nilai_satuan_accurate })
-              .eq('id', u.id)
-          )
+          chunk.map((u) => adminClient.from('products').update(u.patch).eq('id', u.id))
         );
       }
 

@@ -18,7 +18,7 @@ import type {
   RolePermissions,
   UserRole,
 } from '../types/pricing';
-import { calculateTierPrices } from '../utils/pricing';
+import { calculateTierPrices, ceilRupiah } from '../utils/pricing';
 
 const DEFAULT_ROLE_PERMISSIONS: Record<string, RolePermissions> = {
   ADMINISTRATOR: {
@@ -713,7 +713,9 @@ export async function fetchHppChangeRequests(): Promise<HppChangeRequest[]> {
       return {
         ...r,
         hpp_lama: r.status === 'PENDING' && prod ? prod.hpp_beli : r.hpp_lama,
-        nilai_satuan_accurate: prod ? prod.nilai_satuan_accurate : (r.nilai_satuan_accurate ?? 0),
+        nilai_satuan_accurate: prod
+          ? ceilRupiah(prod.nilai_satuan_accurate)
+          : ceilRupiah(r.nilai_satuan_accurate ?? 0),
       };
     });
   }
@@ -780,7 +782,7 @@ export async function fetchHppChangeRequests(): Promise<HppChangeRequest[]> {
       hpp_baru: Number(row.hpp_baru),
       nilai_satuan_accurate:
         prod?.nilai_satuan_accurate !== undefined && prod.nilai_satuan_accurate !== null
-          ? Number(prod.nilai_satuan_accurate)
+          ? ceilRupiah(Number(prod.nilai_satuan_accurate))
           : 0,
       status: reqStatus,
       notes: (row.notes as string | null) ?? null,
@@ -861,8 +863,8 @@ export async function approveAllHighestHppRequests(scope?: {
       const winner = pool[0];
       const prod = demoStore.products.find((p) => p.id === productId);
       const currentHpp = prod ? Number(prod.hpp_beli) : winner.hpp_lama;
-      const nilaiSatuan = prod ? Number(prod.nilai_satuan_accurate ?? 0) : 0;
-      if (winner.hpp_baru <= currentHpp || winner.hpp_baru <= nilaiSatuan) continue;
+      const nilaiSatuan = prod ? ceilRupiah(Number(prod.nilai_satuan_accurate ?? 0)) : ceilRupiah(winner.nilai_satuan_accurate ?? 0);
+      if (currentHpp <= 0 || nilaiSatuan <= 0 || winner.hpp_baru <= currentHpp || winner.hpp_baru <= nilaiSatuan) continue;
 
       winner.status = 'APPROVED';
       winner.hpp_lama = currentHpp;
@@ -938,8 +940,8 @@ export async function approveAllLowerHppRequests(scope?: {
       const winner = pool[0];
       const prod = demoStore.products.find((p) => p.id === productId);
       const currentHpp = prod ? Number(prod.hpp_beli) : winner.hpp_lama;
-      const nilaiSatuan = prod ? Number(prod.nilai_satuan_accurate ?? 0) : 0;
-      if (winner.hpp_baru > currentHpp || winner.hpp_baru <= nilaiSatuan) continue;
+      const nilaiSatuan = prod ? ceilRupiah(Number(prod.nilai_satuan_accurate ?? 0)) : ceilRupiah(winner.nilai_satuan_accurate ?? 0);
+      if (currentHpp <= 0 || nilaiSatuan <= 0 || winner.hpp_baru > currentHpp || winner.hpp_baru <= nilaiSatuan) continue;
 
       winner.status = 'APPROVED';
       winner.hpp_lama = currentHpp;
@@ -958,6 +960,56 @@ export async function approveAllLowerHppRequests(scope?: {
   }
 
   const { data, error } = await supabase.rpc('approve_all_lower_hpp', {
+    p_date_from: scope?.dateFrom?.trim() || null,
+    p_date_to: scope?.dateTo?.trim() || null,
+  });
+  if (error) throw new Error(error.message);
+  return Number((data as { approved_products?: number } | null)?.approved_products ?? 0);
+}
+
+export async function approveAllNewProductsHppRequests(scope?: {
+  dateFrom?: string;
+  dateTo?: string;
+}): Promise<number> {
+  if (!isSupabaseConfigured || !supabase) {
+    const pendingByProd = new Map<string, HppChangeRequest[]>();
+    for (const r of demoStore.requests) {
+      if (r.status !== 'PENDING' || !isRequestInDateScope(r, scope)) continue;
+      const list = pendingByProd.get(r.product_id) ?? [];
+      list.push(r);
+      pendingByProd.set(r.product_id, list);
+    }
+    let count = 0;
+    const nowIso = new Date().toISOString();
+    for (const [productId, list] of pendingByProd.entries()) {
+      const normalOnly = list.filter((r) => !(r.notes && r.notes.includes('[CEK SATUAN')));
+      const pool = normalOnly.length > 0 ? normalOnly : list;
+      pool.sort((a, b) => b.hpp_baru - a.hpp_baru);
+      const winner = pool[0];
+      const prod = demoStore.products.find((p) => p.id === productId);
+      const currentHpp = prod ? Number(prod.hpp_beli) : winner.hpp_lama;
+      const nilaiSatuan = prod ? ceilRupiah(Number(prod.nilai_satuan_accurate ?? 0)) : ceilRupiah(winner.nilai_satuan_accurate ?? 0);
+      if (currentHpp > 0 || winner.hpp_baru <= 0 || (nilaiSatuan > 0 && winner.hpp_baru <= nilaiSatuan)) {
+        continue;
+      }
+
+      winner.status = 'APPROVED';
+      winner.hpp_lama = 0;
+      winner.reviewed_at = nowIso;
+      winner.notes = `${winner.notes ? `${winner.notes} • ` : ''}Disetujui batch (Produk Baru dari HPP Rp 0)`;
+      if (prod) prod.hpp_beli = winner.hpp_baru;
+      for (const other of list) {
+        if (other.id === winner.id) continue;
+        other.status = 'REJECTED';
+        other.reviewed_at = nowIso;
+        other.notes = `${other.notes ? `${other.notes} • ` : ''}Ditutup otomatis: kalah tinggi dari Rp ${winner.hpp_baru}`;
+      }
+      count += 1;
+    }
+    return count;
+  }
+
+  const { data, error } = await supabase.rpc('approve_all_new_products_hpp', {
     p_date_from: scope?.dateFrom?.trim() || null,
     p_date_to: scope?.dateTo?.trim() || null,
   });

@@ -3,9 +3,9 @@ import { Calculator, Check, ChevronRight, Copy, Pencil, Search, X } from 'lucide
 import type { PricelistPayload, PricelistProduct } from '../types/pricing';
 import { fallbackPermissionsForRole } from '../services/pricelistService';
 import {
+  ceilRupiah,
   formatNumber,
   formatRupiah,
-  formatUnitCost,
   formatWhatsAppQuote,
   pickTierForQty,
 } from '../utils/pricing';
@@ -459,7 +459,7 @@ export function PricelistCatalog({
             const hppKosong = canViewHpp && (product.hpp_beli ?? 0) <= 0;
             const hppSourceLabel = canViewHpp ? formatHppSourceLabel(product.hpp_source) : null;
             const marketAdj = product.penyesuaian_pasar_rp ?? 0;
-            const nilaiSatuan = product.nilai_satuan_accurate ?? 0;
+            const nilaiSatuan = ceilRupiah(product.nilai_satuan_accurate ?? 0);
             const polosCrm = product.polos_harga_crm ?? null;
             const polosSls = product.polos_harga_sales ?? null;
             const polosSingle = canViewCrm && !canViewSales ? polosCrm : polosSls;
@@ -499,7 +499,7 @@ export function PricelistCatalog({
                       </span>
                       {nilaiSatuan > 0 && (
                         <span>
-                          Stn: <strong className="text-slate-700">{formatUnitCost(nilaiSatuan)}</strong>
+                          Stn: <strong className="text-slate-700">{formatRupiah(nilaiSatuan)}</strong>
                         </span>
                       )}
                       {marketAdj !== 0 && (
@@ -619,7 +619,7 @@ export function PricelistCatalog({
                 const hppSourceLabel = canViewHpp ? formatHppSourceLabel(product.hpp_source) : null;
                 const { crmPick, slsPick, singlePick } = getSimulationSummary(product);
                 const marketAdj = product.penyesuaian_pasar_rp ?? 0;
-                const nilaiSatuan = product.nilai_satuan_accurate ?? 0;
+                const nilaiSatuan = ceilRupiah(product.nilai_satuan_accurate ?? 0);
                 const polosMargin = product.polos_margin_rp ?? null;
                 const polosCrm = product.polos_harga_crm ?? null;
                 const polosSls = product.polos_harga_sales ?? null;
@@ -662,7 +662,7 @@ export function PricelistCatalog({
                           )}
                         </td>
                         <td data-label="Nilai Satuan" className="font-medium text-slate-700">
-                          {nilaiSatuan > 0 ? formatUnitCost(nilaiSatuan) : '—'}
+                          {nilaiSatuan > 0 ? formatRupiah(nilaiSatuan) : '—'}
                         </td>
                         <td data-label="Pengaman Harga" className="text-[var(--ink-secondary)]">
                           +{formatNumber(product.ongkir_efektif_rp)}
@@ -911,7 +911,7 @@ export function PricelistCatalog({
             const hppKosong = canViewHpp && (p.hpp_beli ?? 0) <= 0;
             const hppSourceLabel = canViewHpp ? formatHppSourceLabel(p.hpp_source) : null;
             const marketAdj = p.penyesuaian_pasar_rp ?? 0;
-            const nilaiSatuan = p.nilai_satuan_accurate ?? 0;
+            const nilaiSatuan = ceilRupiah(p.nilai_satuan_accurate ?? 0);
             const polosMargin = p.polos_margin_rp ?? null;
             const polosCrm = p.polos_harga_crm ?? null;
             const polosSls = p.polos_harga_sales ?? null;
@@ -981,7 +981,7 @@ export function PricelistCatalog({
                       <div>
                         <div className="text-[11px] text-[var(--ink-muted)]">Nilai Satuan</div>
                         <div className="font-bold text-slate-700">
-                          {nilaiSatuan > 0 ? formatUnitCost(nilaiSatuan) : '—'}
+                          {nilaiSatuan > 0 ? formatRupiah(nilaiSatuan) : '—'}
                         </div>
                       </div>
                       <div>

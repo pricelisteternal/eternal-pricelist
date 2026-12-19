@@ -489,6 +489,15 @@ Deno.serve(async (req) => {
       pendingByProdInvoice.set(k, arr);
     }
 
+    const fetchNearestCost = async (itemNo: string): Promise<number> => {
+      if (!itemNo.trim()) return 0;
+      const res = await acc
+        .get(`/item/get-nearest-cost.do?itemNo=${encodeURIComponent(itemNo.trim())}`)
+        .catch(() => null);
+      const costVal = Number((res as { d?: { cost?: number } } | null)?.d?.cost ?? 0);
+      return Number.isFinite(costVal) && costVal > 0 ? costVal : 0;
+    };
+
     const ensureProductForAccItem = async (
       item: AccurateItemDetail
     ): Promise<{ product: (typeof existingProducts)[number] | null; created: boolean }> => {
@@ -496,7 +505,11 @@ Deno.serve(async (req) => {
       const accCatName = String(item.itemCategory?.name ?? '').trim();
       const targetCatId = activeMapByAccName.get(accCatName.toUpperCase());
       const conv = Number(existing?.konversi_satuan ?? 1) || 1;
-      const nilaiSatuan = roundHpp2(Number(item.balanceUnitCost ?? item.avgCost ?? item.cost ?? 0) / conv);
+      let rawValuation = Number(item.balanceUnitCost ?? item.avgCost ?? item.cost ?? 0);
+      if (rawValuation <= 0 && item.no) {
+        rawValuation = await fetchNearestCost(String(item.no));
+      }
+      const nilaiSatuan = ceilHpp1(rawValuation / conv);
 
       if (existing) {
         const patch: Record<string, unknown> = {};
@@ -506,7 +519,7 @@ Deno.serve(async (req) => {
         if (item.name && item.name.trim() && item.name.trim() !== existing.nama_produk) {
           patch.nama_produk = item.name.trim();
         }
-        if (Math.abs(nilaiSatuan - Number(existing.nilai_satuan_accurate ?? 0)) >= 0.01) {
+        if (nilaiSatuan > 0 && Math.abs(nilaiSatuan - Number(existing.nilai_satuan_accurate ?? 0)) >= 1) {
           patch.nilai_satuan_accurate = nilaiSatuan;
         }
         if (Object.keys(patch).length > 0) {
@@ -649,16 +662,53 @@ Deno.serve(async (req) => {
       let newProductsCount = 0;
       let queuedCount = 0;
       const seenAccIds = new Set<number>();
-      const nilaiSatuanBatch: Array<{ id: string; nilai_satuan_accurate: number }> = [];
+      const productMetaBatch: Array<{ id: string; patch: Record<string, unknown> }> = [];
+      const pendingProductIds = new Set((pendingReqs ?? []).map((r) => r.product_id));
+
+      // Fallback get-nearest-cost hanya untuk barang yang balanceUnitCost=0 & perlu update Nilai Satuan
+      const zeroCostItems = activeItems.filter((it) => {
+        const rawCost = Number(it.balanceUnitCost ?? it.avgCost ?? it.cost ?? 0);
+        if (rawCost > 0) return false;
+        const existing = prodByAccId.get(it.id) ?? prodByKode.get(String(it.no ?? '').trim().toUpperCase());
+        if (existing) {
+          return Number(existing.nilai_satuan_accurate ?? 0) <= 0 || pendingProductIds.has(existing.id);
+        }
+        const accCatName = String(it.itemCategory?.name ?? '').trim().toUpperCase();
+        return activeMapByAccName.has(accCatName);
+      });
+      const nearestByItemNo = new Map<string, number>();
+      for (let i = 0; i < Math.min(zeroCostItems.length, 80); i += 8) {
+        const batch = zeroCostItems.slice(i, i + 8);
+        const vals = await Promise.all(batch.map((it) => fetchNearestCost(String(it.no ?? ''))));
+        batch.forEach((it, idx) => {
+          if (vals[idx] > 0) nearestByItemNo.set(String(it.no ?? '').trim().toUpperCase(), vals[idx]);
+        });
+      }
 
       for (const it of activeItems) {
         const existing = prodByAccId.get(it.id) ?? prodByKode.get(String(it.no ?? '').trim().toUpperCase());
         if (existing) {
           seenAccIds.add(it.id);
           const conv = Number(existing.konversi_satuan ?? 1) || 1;
-          const nilaiSatuan = roundHpp2(Number(it.balanceUnitCost ?? it.avgCost ?? it.cost ?? 0) / conv);
-          if (Math.abs(nilaiSatuan - Number(existing.nilai_satuan_accurate ?? 0)) >= 0.01) {
-            nilaiSatuanBatch.push({ id: existing.id, nilai_satuan_accurate: nilaiSatuan });
+          const accCatName = String(it.itemCategory?.name ?? '').trim();
+          const targetCatId = activeMapByAccName.get(accCatName.toUpperCase());
+          const rawVal =
+            Number(it.balanceUnitCost ?? it.avgCost ?? it.cost ?? 0) ||
+            nearestByItemNo.get(String(it.no ?? '').trim().toUpperCase()) ||
+            0;
+          const nilaiSatuan = ceilHpp1(rawVal / conv);
+
+          const patch: Record<string, unknown> = {};
+          if (!existing.accurate_item_id) patch.accurate_item_id = it.id;
+          if (it.name && it.name.trim() && it.name.trim() !== existing.nama_produk) {
+            patch.nama_produk = it.name.trim();
+          }
+          if (!it.suspended && !existing.is_active && targetCatId) patch.is_active = true;
+          if (nilaiSatuan > 0 && Math.abs(nilaiSatuan - Number(existing.nilai_satuan_accurate ?? 0)) >= 1) {
+            patch.nilai_satuan_accurate = nilaiSatuan;
+          }
+          if (Object.keys(patch).length > 0) {
+            productMetaBatch.push({ id: existing.id, patch });
           }
           continue;
         }
@@ -667,15 +717,10 @@ Deno.serve(async (req) => {
         if (product) seenAccIds.add(it.id);
       }
 
-      for (let i = 0; i < nilaiSatuanBatch.length; i += 15) {
-        const chunk = nilaiSatuanBatch.slice(i, i + 15);
+      for (let i = 0; i < productMetaBatch.length; i += 15) {
+        const chunk = productMetaBatch.slice(i, i + 15);
         await Promise.all(
-          chunk.map((u) =>
-            adminClient
-              .from('products')
-              .update({ nilai_satuan_accurate: u.nilai_satuan_accurate })
-              .eq('id', u.id)
-          )
+          chunk.map((u) => adminClient.from('products').update(u.patch).eq('id', u.id))
         );
       }
 
