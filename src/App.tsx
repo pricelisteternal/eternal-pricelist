@@ -37,6 +37,7 @@ import {
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { LoginView } from './components/LoginView';
 import { PricelistCatalog } from './components/PricelistCatalog';
+import { AppUpdateBanner } from './components/AppUpdateBanner';
 
 const AdminProductsManager = lazy(() =>
   import('./components/AdminProductsManager').then((m) => ({ default: m.AdminProductsManager }))
@@ -182,11 +183,13 @@ export function App() {
         setAppRoles(rolesList);
         setAccurateMappings(mappingsList);
       } else if (canManageProducts) {
-        const [pricelist, mappingsList] = await Promise.all([
+        const [pricelist, reqs, mappingsList] = await Promise.all([
           fetchPricelist(),
+          fetchHppChangeRequests(),
           fetchAccurateMappings(),
         ]);
         setPayload(pricelist);
+        setRequests(reqs);
         setAccurateMappings(mappingsList);
       } else {
         const pricelist = await fetchPricelist();
@@ -391,16 +394,20 @@ export function App() {
 
   if (!profile) {
     return (
-      <LoginView
-        initialError={authRejectMsg}
-        onSuccess={(p) => void handleLoginSuccess(p)}
-      />
+      <>
+        <AppUpdateBanner />
+        <LoginView
+          initialError={authRejectMsg}
+          onSuccess={(p) => void handleLoginSuccess(p)}
+        />
+      </>
     );
   }
 
   const userPerms = profile.permissions ?? fallbackPermissionsForRole(profile.role);
   const isFullAdmin = Boolean(userPerms.can_manage_team);
   const canManageProducts = Boolean(userPerms.can_edit_hpp);
+  const canApproveHpp = Boolean(userPerms.can_edit_hpp);
   const canManageMargins = Boolean(userPerms.can_manage_margins);
   const pendingApprovalCount = requests.filter((r) => r.status === 'PENDING').length;
   const totalProducts = payload?.products.length ?? 0;
@@ -427,11 +434,16 @@ export function App() {
       icon: Package,
     });
   }
+  if (canApproveHpp) {
+    navItems.push({
+      id: 'approval',
+      label: 'Approval Harga',
+      icon: CheckSquare,
+      badge: pendingApprovalCount,
+    });
+  }
   if (isFullAdmin) {
-    navItems.push(
-      { id: 'approval', label: 'Approval Harga', icon: CheckSquare, badge: pendingApprovalCount },
-      { id: 'hpp', label: 'Import / Sync Accurate', icon: Upload }
-    );
+    navItems.push({ id: 'hpp', label: 'Import / Sync Accurate', icon: Upload });
   }
   if (canManageMargins) {
     navItems.push({ id: 'margin', label: 'Setting Margin & %', icon: Sliders });
@@ -613,6 +625,7 @@ export function App() {
 
   return (
     <div className="min-h-dvh bg-[var(--bg-page)] lg:flex">
+      <AppUpdateBanner />
       <a href="#main-content" className="skip-link visually-hidden">
         Lewati ke konten utama
       </a>
@@ -843,7 +856,7 @@ export function App() {
                     />
                   )}
 
-                  {activeTab === 'approval' && isFullAdmin && (
+                  {activeTab === 'approval' && canApproveHpp && (
                     <AdminApprovalQueue
                       requests={requests}
                       loading={loadingData}

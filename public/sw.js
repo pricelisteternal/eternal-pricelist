@@ -23,6 +23,12 @@ self.addEventListener('fetch', (event) => {
   // Never intercept cross-origin APIs (Supabase auth/DB, Accurate, Google OAuth)
   if (url.origin !== self.location.origin) return;
 
+  // Never serve version.json from cache so deploy checks stay live
+  if (url.pathname.endsWith('/version.json') || url.pathname === '/version.json') {
+    event.respondWith(fetch(req, { cache: 'no-store' }));
+    return;
+  }
+
   // Network-first for HTML & static bundles so updates are live immediately
   event.respondWith(
     fetch(req)

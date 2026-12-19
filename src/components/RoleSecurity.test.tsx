@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('../lib/supabase', () => ({
@@ -192,7 +192,7 @@ describe('Role-based access control & approval workflow', () => {
     expect(screen.getByText(/Google: boss@gmail\.com/i)).toBeInTheDocument();
   }, 40000);
 
-  it('allows KEPALA_PENJUALAN to view HPP, CRM, Sales and open Setting Produk + Setting Margin without Approval/Sync/Team', async () => {
+  it('allows KEPALA_PENJUALAN to view HPP, CRM, Sales and open Setting Produk, Approval Harga + Setting Margin without Sync/Team', async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -210,8 +210,8 @@ describe('Role-based access control & approval workflow', () => {
     expect(screen.getAllByText(/CRM:/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/SLS:/i).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /Setting Produk/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Approval Harga/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Setting Margin & %/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Approval Harga/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Import \/ Sync Accurate/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Kelola Tim & Cabang/i })).not.toBeInTheDocument();
 
@@ -223,6 +223,11 @@ describe('Role-based access control & approval workflow', () => {
     await user.click(screen.getByRole('button', { name: /Setting Produk/i }));
     await waitFor(() => {
       expect(screen.getByRole('heading', { level: 2, name: /Master Produk & HPP Manual/i })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Approval Harga/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/FP-2026-1201/i)).toBeInTheDocument();
     });
   }, 15000);
 
@@ -597,6 +602,7 @@ describe('Role-based access control & approval workflow', () => {
 
     await user.click(screen.getByRole('button', { name: /Simpan Perubahan/i }));
 
+    // Klik Nama Produk di Approval Harga -> popup Edit Produk & HPP Manual
     await waitFor(() => {
       expect(
         screen.getByText(/Produk "Contoh Cup 10 oz Oval" langsung disimpan & aktif di Master\./i)
@@ -608,4 +614,18 @@ describe('Role-based access control & approval workflow', () => {
       expect(screen.getAllByText(/^Rp 325$/i).length).toBeGreaterThanOrEqual(1);
     });
   }, 15000);
+
+  it('displays persistent update notification banner when a new deploy update event fires', async () => {
+    render(<App />);
+    await screen.findByLabelText(/Username atau Email/i);
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent('eternal-app-update'));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Update Baru Tersedia/i)).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: /Muat Ulang/i })).toBeInTheDocument();
+  });
 });
