@@ -509,6 +509,7 @@ Deno.serve(async (req) => {
         ratio4?: number;
         unit5?: { name?: string };
         ratio5?: number;
+        balanceUnitCost?: number;
         avgCost?: number;
         cost?: number;
         suspended?: boolean;
@@ -518,7 +519,7 @@ Deno.serve(async (req) => {
       let page = 1;
       while (page <= 30) {
         const res = await acc.get(
-          `/item/list.do?fields=id,no,name,itemType,suspended,itemCategory,unit1,unit2,ratio2,unit3,ratio3,unit4,ratio4,unit5,ratio5,avgCost,cost&filter.suspended=false&filter.itemType=INVENTORY&sp.page=${page}&sp.pageSize=100`
+          `/item/list.do?fields=id,no,name,itemType,suspended,itemCategory,unit1,unit2,ratio2,unit3,ratio3,unit4,ratio4,unit5,ratio5,balanceUnitCost,cost&filter.suspended=false&filter.itemType=INVENTORY&sp.page=${page}&sp.pageSize=100`
         );
         const rows = (res.d ?? []) as AccurateItemRow[];
         if (rows.length === 0) break;
@@ -743,7 +744,7 @@ Deno.serve(async (req) => {
         const existing = prodByAccId.get(item.id) ?? prodByKode.get(item.no.trim().toUpperCase());
         const conv = Number(existing?.konversi_satuan ?? 1) || 1;
         const baseUnitLabel = String(item.unit1?.name ?? 'Pcs').trim();
-        const rawAvgPerUnit = Number(item.avgCost ?? item.cost ?? 0) / conv;
+        const rawAvgPerUnit = Number(item.balanceUnitCost ?? item.avgCost ?? item.cost ?? 0) / conv;
         const nilaiSatuanAccurate = roundHpp2(rawAvgPerUnit);
         const avgUnitHpp = ceilHpp1(rawAvgPerUnit);
         const currentHpp = ceilHpp1(Number(existing?.hpp_beli ?? 0));
@@ -862,7 +863,7 @@ Deno.serve(async (req) => {
             });
           }
         } else {
-          // HIGHEST mode: send distinct supplier/price invoices >= cutoff + avgCost for comparison & MAX approval
+          // HIGHEST mode: gunakan seluruh faktur >= cut-off (fallback ke balanceUnitCost hanya bila belum ada faktur)
           for (const inv of rawInvoices) {
             const suspect = checkSuspect(inv);
             candidateProposals.push({
@@ -874,16 +875,13 @@ Deno.serve(async (req) => {
               isSuspect: suspect,
             });
           }
-          const alreadyHasSameAvg = candidateProposals.some(
-            (c) => Math.abs(c.hpp_baru - avgUnitHpp) < 0.01
-          );
-          if (avgUnitHpp > 0 && !alreadyHasSameAvg) {
+          if (rawInvoices.length === 0 && avgUnitHpp > 0) {
             candidateProposals.push({
               hpp_baru: avgUnitHpp,
               invoice_no: 'AVG-COST',
               invoice_date: null,
               supplier_name: 'Accurate Rata-Rata',
-              notes: `Pembanding HPP Rata-Rata (avgCost/${baseUnitLabel}) Accurate`,
+              notes: `Pembanding Nilai Satuan (balanceUnitCost/${baseUnitLabel}) Accurate`,
               isSuspect: false,
             });
           }

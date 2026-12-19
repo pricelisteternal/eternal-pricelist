@@ -190,6 +190,7 @@ interface AccurateItemDetail {
   ratio4?: number;
   unit5?: { name?: string };
   ratio5?: number;
+  balanceUnitCost?: number;
   avgCost?: number;
   cost?: number;
 }
@@ -307,7 +308,7 @@ function extractInvoiceCandidates(
     const unitHpp = ceilHpp1(exactPerUnit);
     const exactUnitHpp = roundHpp2(exactPerUnit);
 
-    const avgRef = ceilHpp1(Number(accItem?.avgCost ?? accItem?.cost ?? 0));
+    const avgRef = ceilHpp1(Number(accItem?.balanceUnitCost ?? accItem?.avgCost ?? accItem?.cost ?? 0));
     const isSuspect = lineRatio <= 1 && avgRef >= 50 && unitHpp >= avgRef * 5;
 
     const ceilSuffix =
@@ -495,7 +496,7 @@ Deno.serve(async (req) => {
       const accCatName = String(item.itemCategory?.name ?? '').trim();
       const targetCatId = activeMapByAccName.get(accCatName.toUpperCase());
       const conv = Number(existing?.konversi_satuan ?? 1) || 1;
-      const nilaiSatuan = roundHpp2(Number(item.avgCost ?? item.cost ?? 0) / conv);
+      const nilaiSatuan = roundHpp2(Number(item.balanceUnitCost ?? item.avgCost ?? item.cost ?? 0) / conv);
 
       if (existing) {
         const patch: Record<string, unknown> = {};
@@ -629,12 +630,12 @@ Deno.serve(async (req) => {
       const cutoffIso = d.toISOString().slice(0, 10);
       const cutoffFormatted = formatAccurateDate(cutoffIso);
 
-      // Pull active items for metadata & avgCost comparison
+      // Pull active items for metadata & Nilai Satuan (balanceUnitCost)
       const activeItems: AccurateItemDetail[] = [];
       let page = 1;
       while (page <= 30) {
         const res = await acc.get(
-          `/item/list.do?fields=id,no,name,itemType,suspended,itemCategory,unit1,unit2,ratio2,unit3,ratio3,unit4,ratio4,unit5,ratio5,avgCost,cost&filter.suspended=false&filter.itemType=INVENTORY&sp.page=${page}&sp.pageSize=100`
+          `/item/list.do?fields=id,no,name,itemType,suspended,itemCategory,unit1,unit2,ratio2,unit3,ratio3,unit4,ratio4,unit5,ratio5,balanceUnitCost,cost&filter.suspended=false&filter.itemType=INVENTORY&sp.page=${page}&sp.pageSize=100`
         );
         const rows = (res.d ?? []) as AccurateItemDetail[];
         if (rows.length === 0) break;
@@ -648,11 +649,34 @@ Deno.serve(async (req) => {
       let newProductsCount = 0;
       let queuedCount = 0;
       const seenAccIds = new Set<number>();
+      const nilaiSatuanBatch: Array<{ id: string; nilai_satuan_accurate: number }> = [];
 
       for (const it of activeItems) {
+        const existing = prodByAccId.get(it.id) ?? prodByKode.get(String(it.no ?? '').trim().toUpperCase());
+        if (existing) {
+          seenAccIds.add(it.id);
+          const conv = Number(existing.konversi_satuan ?? 1) || 1;
+          const nilaiSatuan = roundHpp2(Number(it.balanceUnitCost ?? it.avgCost ?? it.cost ?? 0) / conv);
+          if (Math.abs(nilaiSatuan - Number(existing.nilai_satuan_accurate ?? 0)) >= 0.01) {
+            nilaiSatuanBatch.push({ id: existing.id, nilai_satuan_accurate: nilaiSatuan });
+          }
+          continue;
+        }
         const { product, created } = await ensureProductForAccItem(it);
         if (created) newProductsCount += 1;
         if (product) seenAccIds.add(it.id);
+      }
+
+      for (let i = 0; i < nilaiSatuanBatch.length; i += 15) {
+        const chunk = nilaiSatuanBatch.slice(i, i + 15);
+        await Promise.all(
+          chunk.map((u) =>
+            adminClient
+              .from('products')
+              .update({ nilai_satuan_accurate: u.nilai_satuan_accurate })
+              .eq('id', u.id)
+          )
+        );
       }
 
       // Scan purchase invoices >= lookback cutoff
@@ -706,23 +730,8 @@ Deno.serve(async (req) => {
         }
       }
 
-      // Also compare avgCost for mapped products
-      for (const it of activeItems) {
-        const prod = prodByAccId.get(it.id) ?? prodByKode.get(it.no.trim().toUpperCase());
-        if (!prod) continue;
-        const avgCost = Number(it.avgCost ?? it.cost ?? 0);
-        if (avgCost > 0) {
-          const queued = await queueHppProposal({
-            product: prod,
-            hppBaru: avgCost,
-            invoiceNo: 'AVG-COST',
-            invoiceDate: null,
-            supplierName: 'Accurate Rata-Rata',
-            notes: `Jadwal Harian: pembanding avgCost Accurate`,
-          });
-          if (queued) queuedCount += 1;
-        }
-      }
+      // Nilai Satuan (balanceUnitCost) sudah diperbarui otomatis ke kolom nilai_satuan_accurate pada produk;
+      // antrean Approval Harga dari daily_sync fokus ke faktur pembelian aktual agar tidak membanjiri antrean.
 
       const summary = `Jadwal cadangan harian (${allInvoices.length} faktur sejak ${cutoffIso}): ${queuedCount} antrean HPP baru, ${newProductsCount} produk baru.`;
       const logError = await logEvent({
@@ -872,16 +881,16 @@ Deno.serve(async (req) => {
           const { product, created } = await ensureProductForAccItem(item);
           if (created) totalNewProducts += 1;
 
-          if (product && !item.suspended) {
-            const avgCost = Number(item.avgCost ?? item.cost ?? 0);
-            if (avgCost > 0) {
+          if (product && !item.suspended && Number(product.hpp_beli ?? 0) <= 0) {
+            const valCost = Number(item.balanceUnitCost ?? item.avgCost ?? item.cost ?? 0);
+            if (valCost > 0) {
               const queued = await queueHppProposal({
                 product,
-                hppBaru: avgCost,
-                invoiceNo: 'AVG-COST',
+                hppBaru: valCost,
+                invoiceNo: 'NILAI-SATUAN',
                 invoiceDate: null,
-                supplierName: 'Accurate Rata-Rata',
-                notes: 'Webhook Barang Accurate: update avgCost',
+                supplierName: 'Accurate Barang & Jasa',
+                notes: 'Webhook Barang Accurate: Nilai Satuan awal',
               });
               if (queued) totalQueued += 1;
             }
