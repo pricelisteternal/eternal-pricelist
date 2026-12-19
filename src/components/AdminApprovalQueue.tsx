@@ -94,7 +94,10 @@ export function AdminApprovalQueue({
     const risingWinnerIds = new Map<string, string>();
     let lowerProdCount = 0;
     for (const [productId, winner] of bestCandidateByProduct.entries()) {
-      // Opsi A: hanya kandidat tertinggi yang benar-benar > HPP Lama yang berhak mendapat label & ACC Tertinggi
+      const nilaiSatuan = winner.nilai_satuan_accurate ?? 0;
+      // Pola 2B (Pilihan 1): wajib HPP Baru > Nilai Satuan agar layak ikut ACC massal
+      if (winner.hpp_baru <= nilaiSatuan) continue;
+
       if (winner.hpp_baru > winner.hpp_lama) {
         risingWinnerIds.set(productId, winner.id);
       } else {
@@ -267,18 +270,22 @@ export function AdminApprovalQueue({
               : kind === 'DOWN'
                 ? 'Turun HPP'
                 : 'Tetap';
+        const nilaiSatuan = req.nilai_satuan_accurate ?? 0;
+        const belowNilaiSatuan = nilaiSatuan > 0 && req.hpp_baru <= nilaiSatuan;
         const priorityLabel =
           req.status !== 'PENDING'
             ? '-'
             : isUnitAnomalyNote(req.notes)
               ? 'Cek Satuan'
-              : highestRisingIdByProduct.get(req.product_id) === req.id
-                ? 'Tertinggi (> HPP Lama)'
-                : req.hpp_baru > req.hpp_lama
-                  ? 'Di bawah kandidat tertinggi'
-                  : req.hpp_baru < req.hpp_lama
-                    ? 'Di bawah HPP saat ini'
-                    : 'Sama dengan HPP saat ini';
+              : belowNilaiSatuan
+                ? 'Di bawah/sama Nilai Satuan'
+                : highestRisingIdByProduct.get(req.product_id) === req.id
+                  ? 'Tertinggi (> HPP Lama & > Nilai Satuan)'
+                  : req.hpp_baru > req.hpp_lama
+                    ? 'Di bawah kandidat tertinggi'
+                    : req.hpp_baru < req.hpp_lama
+                      ? 'Di bawah HPP Lama (> Nilai Satuan)'
+                      : 'Sama dengan HPP Lama';
 
         return {
           No: idx + 1,
@@ -293,6 +300,7 @@ export function AdminApprovalQueue({
           'Tgl Faktur': req.invoice_date ?? '-',
           Supplier: req.supplier_name ?? '-',
           'HPP Lama (Rp)': req.hpp_lama,
+          'Nilai Satuan Accurate (Rp)': nilaiSatuan,
           'HPP Baru (Rp)': req.hpp_baru,
           'Selisih (Rp)': diff,
           'Selisih (%)': diffPct !== null ? `${diff > 0 ? '+' : ''}${diffPct}%` : '-',
@@ -350,7 +358,7 @@ export function AdminApprovalQueue({
               className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-emerald-600 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
             >
               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              ACC di Bawah HPP ({lowerOnlyProductCount} Produk)
+              ACC di Bawah HPP Lama ({lowerOnlyProductCount} Produk)
             </button>
           )}
 
@@ -362,7 +370,7 @@ export function AdminApprovalQueue({
               className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-red-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-[var(--danger-600)] hover:bg-[var(--danger-50)] disabled:opacity-50"
             >
               <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-              Tolak di Bawah HPP ({lowerPendingCount})
+              Tolak di Bawah HPP Lama ({lowerPendingCount})
             </button>
           )}
 
@@ -623,6 +631,7 @@ export function AdminApprovalQueue({
                 <th scope="col">Produk</th>
                 <th scope="col">Sumber &amp; Faktur</th>
                 <th scope="col">HPP Lama</th>
+                <th scope="col">Nilai Satuan</th>
                 <th scope="col">HPP Baru</th>
                 <th scope="col">Selisih</th>
                 <th scope="col">Status</th>
@@ -636,6 +645,8 @@ export function AdminApprovalQueue({
                 const diff = req.hpp_baru - req.hpp_lama;
                 const diffPct =
                   req.hpp_lama > 0 ? ((diff / req.hpp_lama) * 100).toFixed(1) : null;
+                const nilaiSatuan = req.nilai_satuan_accurate ?? 0;
+                const isBelowOrEqualNilaiSatuan = nilaiSatuan > 0 && req.hpp_baru <= nilaiSatuan;
 
                 return (
                   <tr key={req.id}>
@@ -684,6 +695,9 @@ export function AdminApprovalQueue({
                     <td data-label="HPP Lama" className="font-medium text-[var(--ink-secondary)]">
                       {formatUnitCost(req.hpp_lama)}
                     </td>
+                    <td data-label="Nilai Satuan" className="font-medium text-slate-700">
+                      {nilaiSatuan > 0 ? formatUnitCost(nilaiSatuan) : '—'}
+                    </td>
                     <td data-label="HPP Baru" className="font-bold text-[var(--ink-primary)]">
                       <div className="flex flex-col items-end gap-0.5">
                         <span>{formatUnitCost(req.hpp_baru)}</span>
@@ -694,6 +708,14 @@ export function AdminApprovalQueue({
                         )}
                         {req.status === 'PENDING' &&
                           !isUnitAnomalyNote(req.notes) &&
+                          isBelowOrEqualNilaiSatuan && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-800">
+                              ⚠ ≤ Nilai Satuan
+                            </span>
+                          )}
+                        {req.status === 'PENDING' &&
+                          !isUnitAnomalyNote(req.notes) &&
+                          !isBelowOrEqualNilaiSatuan &&
                           highestRisingIdByProduct.get(req.product_id) === req.id && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-[var(--brand-50)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand-700)]">
                               <TrendingUp className="h-2.5 w-2.5" aria-hidden="true" />
@@ -702,6 +724,7 @@ export function AdminApprovalQueue({
                           )}
                         {req.status === 'PENDING' &&
                           !isUnitAnomalyNote(req.notes) &&
+                          !isBelowOrEqualNilaiSatuan &&
                           highestRisingIdByProduct.get(req.product_id) !== req.id &&
                           req.hpp_baru > req.hpp_lama && (
                             <span className="text-[10px] font-medium text-[var(--ink-muted)]">
@@ -710,16 +733,18 @@ export function AdminApprovalQueue({
                           )}
                         {req.status === 'PENDING' &&
                           !isUnitAnomalyNote(req.notes) &&
+                          !isBelowOrEqualNilaiSatuan &&
                           req.hpp_baru < req.hpp_lama && (
                             <span className="text-[10px] font-medium text-[var(--ink-muted)]">
-                              Di bawah HPP saat ini
+                              Di bawah HPP Lama
                             </span>
                           )}
                         {req.status === 'PENDING' &&
                           !isUnitAnomalyNote(req.notes) &&
+                          !isBelowOrEqualNilaiSatuan &&
                           req.hpp_baru === req.hpp_lama && (
                             <span className="text-[10px] font-medium text-[var(--ink-muted)]">
-                              Sama dengan HPP saat ini
+                              Sama dengan HPP Lama
                             </span>
                           )}
                       </div>
@@ -836,7 +861,7 @@ export function AdminApprovalQueue({
       <ConfirmDialog
         open={confirmBatchOpen}
         title={`ACC HPP Tertinggi (${risingProductCount} Produk)?`}
-        description="Hanya produk yang memiliki HPP baru lebih tinggi dari HPP aktif saat ini yang akan disetujui (mengambil nilai tertinggi dan menutup opsi di bawahnya). Pengajuan yang di bawah HPP saat ini tidak akan ikut diturunkan."
+        description="Hanya produk yang memiliki HPP Baru lebih tinggi dari HPP Lama sekaligus lebih tinggi dari Nilai Satuan Accurate yang akan disetujui (mengambil nilai tertinggi). Baris di bawah/sama dengan Nilai Satuan ditahan otomatis."
         confirmLabel="Ya, ACC Semua Tertinggi"
         tone="primary"
         busy={busy}
@@ -860,8 +885,8 @@ export function AdminApprovalQueue({
 
       <ConfirmDialog
         open={confirmRejectLowerOpen}
-        title={`Tolak ${lowerPendingCount} Pengajuan di Bawah HPP?`}
-        description="Seluruh pengajuan dengan HPP Baru lebih rendah atau sama dengan HPP aktif saat ini akan ditolak otomatis. Harga jual & HPP aktif tidak akan berubah."
+        title={`Tolak ${lowerPendingCount} Pengajuan di Bawah HPP Lama?`}
+        description="Seluruh pengajuan dengan HPP Baru lebih rendah atau sama dengan HPP Lama saat ini akan ditolak otomatis. Harga jual & HPP aktif tidak akan berubah."
         confirmLabel="Ya, Tolak yang Lebih Rendah"
         tone="danger"
         busy={busy}
@@ -873,7 +898,7 @@ export function AdminApprovalQueue({
             try {
               const count = await rejectAllLowerHppRequests();
               setConfirmRejectLowerOpen(false);
-              await onDecided(`${count} pengajuan di bawah HPP aktif ditolak.`);
+              await onDecided(`${count} pengajuan di bawah HPP Lama ditolak.`);
             } catch (err) {
               setErrorMsg(err instanceof Error ? err.message : 'Gagal menolak batch HPP rendah.');
             } finally {
@@ -885,9 +910,9 @@ export function AdminApprovalQueue({
 
       <ConfirmDialog
         open={confirmApproveLowerOpen}
-        title={`ACC Semua di Bawah HPP (${lowerOnlyProductCount} Produk)?`}
-        description="Seluruh produk yang pengajuannya di bawah atau sama dengan HPP aktif akan langsung disetujui mengikuti nilai faktur tertinggi di antara antrean produk tersebut (HPP produk akan TURUN dan langsung memperbarui harga jual). Baris [CEK SATUAN] dilewati bila ada kandidat wajar."
-        confirmLabel="Ya, ACC & Turunkan HPP"
+        title={`ACC di Bawah HPP Lama (${lowerOnlyProductCount} Produk)?`}
+        description="Seluruh produk dengan nilai tertinggi di bawah/sama dengan HPP Lama namun tetap lebih tinggi dari Nilai Satuan Accurate akan disetujui (HPP produk turun mengikuti faktur tertinggi yang aman > Nilai Satuan). Baris yang ≤ Nilai Satuan atau [CEK SATUAN] ditahan otomatis."
+        confirmLabel="Ya, ACC di Bawah HPP Lama"
         tone="primary"
         busy={busy}
         onCancel={() => setConfirmApproveLowerOpen(false)}

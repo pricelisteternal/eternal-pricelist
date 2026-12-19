@@ -455,7 +455,7 @@ Deno.serve(async (req) => {
       adminClient.from('accurate_category_mappings').select('*'),
       adminClient
         .from('products')
-        .select('id, kode_barang, nama_produk, category_id, hpp_beli, konversi_satuan, is_active, accurate_item_id'),
+        .select('id, kode_barang, nama_produk, category_id, hpp_beli, nilai_satuan_accurate, konversi_satuan, is_active, accurate_item_id'),
       adminClient
         .from('hpp_change_requests')
         .select('id, product_id, invoice_no, hpp_baru, notes')
@@ -494,6 +494,8 @@ Deno.serve(async (req) => {
       const existing = prodByAccId.get(item.id) ?? prodByKode.get(String(item.no ?? '').trim().toUpperCase());
       const accCatName = String(item.itemCategory?.name ?? '').trim();
       const targetCatId = activeMapByAccName.get(accCatName.toUpperCase());
+      const conv = Number(existing?.konversi_satuan ?? 1) || 1;
+      const nilaiSatuan = roundHpp2(Number(item.avgCost ?? item.cost ?? 0) / conv);
 
       if (existing) {
         const patch: Record<string, unknown> = {};
@@ -502,6 +504,9 @@ Deno.serve(async (req) => {
         if (!item.suspended && !existing.is_active && targetCatId) patch.is_active = true;
         if (item.name && item.name.trim() && item.name.trim() !== existing.nama_produk) {
           patch.nama_produk = item.name.trim();
+        }
+        if (Math.abs(nilaiSatuan - Number(existing.nilai_satuan_accurate ?? 0)) >= 0.01) {
+          patch.nilai_satuan_accurate = nilaiSatuan;
         }
         if (Object.keys(patch).length > 0) {
           await adminClient.from('products').update(patch).eq('id', existing.id);
@@ -523,6 +528,7 @@ Deno.serve(async (req) => {
             category_id: targetCatId,
             satuan: baseUnit,
             hpp_beli: 0,
+            nilai_satuan_accurate: nilaiSatuan,
             accurate_item_id: item.id,
             accurate_category_name: accCatName,
             hpp_source: 'ACCURATE_API',
@@ -531,7 +537,7 @@ Deno.serve(async (req) => {
           },
           { onConflict: 'kode_barang' }
         )
-        .select('id, kode_barang, nama_produk, category_id, hpp_beli, konversi_satuan, is_active, accurate_item_id')
+        .select('id, kode_barang, nama_produk, category_id, hpp_beli, nilai_satuan_accurate, konversi_satuan, is_active, accurate_item_id')
         .single();
 
       if (insErr || !inserted) return { product: null, created: false };

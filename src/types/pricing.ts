@@ -46,6 +46,7 @@ export interface Category {
   name: string;
   sort_order: number;
   default_ongkir_rp: number | null;
+  polos_margin_rp?: number | null;
 }
 
 export interface ProductTierPrice {
@@ -67,6 +68,7 @@ export interface PricelistProduct {
   satuan: string;
   is_active: boolean;
   hpp_beli: number | null;
+  nilai_satuan_accurate?: number | null;
   penyesuaian_pasar_rp?: number | null;
   konversi_satuan?: number | null;
   accurate_item_id?: number | null;
@@ -76,6 +78,10 @@ export interface PricelistProduct {
   ongkir_override_rp: number | null;
   ongkir_efektif_rp: number | null;
   hpp_efektif: number | null;
+  polos_margin_rp?: number | null;
+  polos_harga_dasar?: number | null;
+  polos_harga_crm?: number | null;
+  polos_harga_sales?: number | null;
   tiers: ProductTierPrice[];
 }
 
@@ -169,6 +175,7 @@ export interface HppChangeRequest {
   supplier_name: string | null;
   hpp_lama: number;
   hpp_baru: number;
+  nilai_satuan_accurate?: number | null;
   status: HppRequestStatus;
   notes: string | null;
   created_at: string;

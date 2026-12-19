@@ -143,8 +143,11 @@ export function formatWhatsAppQuote(
     const val = channel === 'CRM' ? t.harga_crm : t.harga_sales;
     return val !== null && val > 0;
   });
+  const polosPrice =
+    channel === 'CRM' ? (product.polos_harga_crm ?? null) : (product.polos_harga_sales ?? null);
+  const hasPolos = polosPrice !== null && polosPrice > 0;
 
-  if (validTiers.length === 0) {
+  if (validTiers.length === 0 && !hasPolos) {
     lines.push('Harga belum tersedia — hubungi Administrator.');
     return lines.join('\n');
   }
@@ -157,8 +160,24 @@ export function formatWhatsAppQuote(
       lines.push(`• Qty Order: ${formatNumber(cleanQty)} ${product.satuan}`);
       lines.push(`• Harga Satuan: ${formatRupiah(picked.unitPrice)}`);
       lines.push(`• Estimasi Total: ${formatRupiah(total)}`);
+      if (hasPolos) {
+        lines.push(
+          `• Barang Polos: ${formatRupiah(polosPrice)} / ${product.satuan} (Total ${formatRupiah(polosPrice * cleanQty)})`
+        );
+      }
       return lines.join('\n');
     }
+    if (hasPolos) {
+      lines.push(`• Qty Order: ${formatNumber(cleanQty)} ${product.satuan}`);
+      lines.push(
+        `• Barang Polos: ${formatRupiah(polosPrice)} / ${product.satuan} (Total ${formatRupiah(polosPrice * cleanQty)})`
+      );
+      return lines.join('\n');
+    }
+  }
+
+  if (hasPolos) {
+    lines.push(`• Barang Polos: ${formatRupiah(polosPrice)} / ${product.satuan}`);
   }
 
   for (const t of validTiers) {

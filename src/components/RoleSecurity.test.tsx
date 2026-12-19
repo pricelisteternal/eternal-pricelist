@@ -49,6 +49,7 @@ describe('Role-based access control & approval workflow', () => {
     });
 
     expect(screen.queryByText(/HPP Beli/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nilai Satuan/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Approval Harga/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Master Produk/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Setting Produk/i })).not.toBeInTheDocument();
@@ -57,6 +58,11 @@ describe('Role-based access control & approval workflow', () => {
     expect(screen.queryByText(/Contoh Standing Pouch/i)).not.toBeInTheDocument();
     expect(
       screen.getAllByText('Rp 555').some((el) => el.getAttribute('data-label') === '1.000 Pcs')
+    ).toBe(true);
+    expect(
+      screen
+        .getAllByText('Rp 440')
+        .some((el) => el.closest('td')?.getAttribute('data-label') === 'Barang Polos')
     ).toBe(true);
   });
 
@@ -74,7 +80,12 @@ describe('Role-based access control & approval workflow', () => {
     });
 
     expect(screen.queryByText(/HPP Beli/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nilai Satuan/i)).not.toBeInTheDocument();
     const cupRow = screen.getByText(/Contoh Cup 10 oz Oval/i).closest('tr');
+    const cupPolosCell = Array.from(cupRow?.querySelectorAll('td') ?? []).find(
+      (td) => td.getAttribute('data-label') === 'Barang Polos'
+    );
+    expect(cupPolosCell?.textContent?.trim()).toBe('Rp 435');
     const cup1000Cell = Array.from(cupRow?.querySelectorAll('td') ?? []).find(
       (td) => td.getAttribute('data-label') === '1.000 Pcs'
     );
@@ -361,10 +372,10 @@ describe('Role-based access control & approval workflow', () => {
     }
   }, 15000);
 
-  it('Option A: marks Tertinggi only when HPP Baru > HPP Lama and labels lower proposals clearly', async () => {
+  it('Pola 2B: enforces Nilai Satuan guard, ACC di Bawah HPP Lama, and checkbox selection', async () => {
     const sampleRequests: HppChangeRequest[] = [
       {
-        id: 'req-lower',
+        id: 'req-below-nilai-satuan',
         product_id: 'prod-1',
         kode_barang: '100497',
         nama_produk: '12 oz Datar 6 gr SA',
@@ -373,11 +384,30 @@ describe('Role-based access control & approval workflow', () => {
         invoice_no: 'PI.2026.12.00080',
         invoice_date: '2026-12-18',
         supplier_name: 'PT. Cipta Nur Abadi',
-        hpp_lama: 345,
-        hpp_baru: 335,
+        hpp_lama: 400,
+        hpp_baru: 375,
+        nilai_satuan_accurate: 379,
         status: 'PENDING',
-        notes: 'Faktur 2000 PCS @ Rp 334,91 → bulat Rp 335/PCS',
+        notes: 'Faktur 2000 PCS @ Rp 375/PCS',
         created_at: '2026-12-18T05:00:00Z',
+        reviewed_at: null,
+      },
+      {
+        id: 'req-lower-safe',
+        product_id: 'prod-3',
+        kode_barang: '100032',
+        nama_produk: '12 oz Datar 7 gr Starindo',
+        category_name: 'CUP',
+        source: 'ACCURATE_API',
+        invoice_no: 'PI.2026.12.00860',
+        invoice_date: '2026-12-19',
+        supplier_name: 'Horeca Sukses Mandiri',
+        hpp_lama: 400,
+        hpp_baru: 385,
+        nilai_satuan_accurate: 379,
+        status: 'PENDING',
+        notes: 'Faktur 5000 PCS @ Rp 385/PCS',
+        created_at: '2026-12-19T05:00:00Z',
         reviewed_at: null,
       },
       {
@@ -392,6 +422,7 @@ describe('Role-based access control & approval workflow', () => {
         supplier_name: 'PT. Cipta Nur Abadi',
         hpp_lama: 407,
         hpp_baru: 409,
+        nilai_satuan_accurate: 390,
         status: 'PENDING',
         notes: 'Faktur 1000 PCS @ Rp 409/PCS',
         created_at: '2026-12-17T05:00:00Z',
@@ -409,6 +440,7 @@ describe('Role-based access control & approval workflow', () => {
         supplier_name: 'PT. Cipta Nur Abadi',
         hpp_lama: 407,
         hpp_baru: 411,
+        nilai_satuan_accurate: 390,
         status: 'PENDING',
         notes: 'Faktur 3000 PCS @ Rp 410,88 → bulat Rp 411/PCS',
         created_at: '2026-12-18T05:00:00Z',
@@ -426,14 +458,15 @@ describe('Role-based access control & approval workflow', () => {
       />
     );
 
-    // Hanya 1 produk naik (> HPP Lama) yang masuk ACC Semua Tertinggi, dan 1 produk rendah masuk ACC di Bawah HPP
+    // 1 produk naik (> HPP Lama & > Nilai Satuan), 1 produk aman di bawah HPP Lama (> Nilai Satuan),
+    // sedangkan prod-1 (375 <= Nilai Satuan 379) ditahan dari kedua tombol ACC massal
     expect(screen.getByRole('button', { name: /ACC Semua Tertinggi \(1 Produk\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /ACC di Bawah HPP \(1 Produk\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Tolak di Bawah HPP \(1\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ACC di Bawah HPP Lama \(1 Produk\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Tolak di Bawah HPP Lama \(2\)/i })).toBeInTheDocument();
 
-    // Tepat 1 badge Tertinggi (untuk 411), sementara 335 (< 345) bertuliskan Di bawah HPP saat ini
     expect(screen.getAllByText(/^Tertinggi$/i)).toHaveLength(1);
-    expect(screen.getAllByText(/^Di bawah HPP saat ini$/i)).toHaveLength(1);
+    expect(screen.getAllByText(/^⚠ ≤ Nilai Satuan$/i)).toHaveLength(1);
+    expect(screen.getAllByText(/^Di bawah HPP Lama$/i)).toHaveLength(1);
     expect(screen.getAllByText(/^Di bawah kandidat tertinggi$/i)).toHaveLength(1);
 
     // Centang 1 baris -> muncul ACC Terpilih (1) dan Tolak Terpilih (1)
@@ -442,8 +475,8 @@ describe('Role-based access control & approval workflow', () => {
     expect(screen.getByRole('button', { name: /ACC Terpilih \(1\)/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Tolak Terpilih \(1\)/i })).toBeInTheDocument();
 
-    // Klik Pilih Semua yang Tampil (3) -> terpilih 3 baris
-    await user.click(screen.getByLabelText(/Pilih Semua yang Tampil \(3\)/i));
-    expect(screen.getByRole('button', { name: /ACC Terpilih \(3\)/i })).toBeInTheDocument();
+    // Klik Pilih Semua yang Tampil (4) -> terpilih 4 baris
+    await user.click(screen.getByLabelText(/Pilih Semua yang Tampil \(4\)/i));
+    expect(screen.getByRole('button', { name: /ACC Terpilih \(4\)/i })).toBeInTheDocument();
   });
 });

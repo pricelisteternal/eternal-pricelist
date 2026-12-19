@@ -98,6 +98,7 @@ interface DemoStore {
     category_id: string;
     satuan: string;
     hpp_beli: number;
+    nilai_satuan_accurate: number;
     penyesuaian_pasar_rp: number;
     konversi_satuan: number;
     accurate_item_id: number | null;
@@ -117,10 +118,10 @@ function createInitialDemoStore(): DemoStore {
   ];
 
   const categories: Category[] = [
-    { id: 'cat-cup', name: 'CUP', default_ongkir_rp: 40, sort_order: 1 },
-    { id: 'cat-lid', name: 'LID', default_ongkir_rp: 40, sort_order: 2 },
-    { id: 'cat-paper', name: 'PAPPER RICE / WRAP', default_ongkir_rp: 75, sort_order: 3 },
-    { id: 'cat-pack', name: 'PACKAGING', default_ongkir_rp: 75, sort_order: 4 },
+    { id: 'cat-cup', name: 'CUP', default_ongkir_rp: 40, polos_margin_rp: 100, sort_order: 1 },
+    { id: 'cat-lid', name: 'LID', default_ongkir_rp: 40, polos_margin_rp: 50, sort_order: 2 },
+    { id: 'cat-paper', name: 'PAPPER RICE / WRAP', default_ongkir_rp: 75, polos_margin_rp: 150, sort_order: 3 },
+    { id: 'cat-pack', name: 'PACKAGING', default_ongkir_rp: 75, polos_margin_rp: null, sort_order: 4 },
   ];
 
   const tiers: QtyTier[] = [
@@ -190,6 +191,7 @@ function createInitialDemoStore(): DemoStore {
       category_id: 'cat-cup',
       satuan: 'Pcs',
       hpp_beli: 290,
+      nilai_satuan_accurate: 285,
       penyesuaian_pasar_rp: 0,
       konversi_satuan: 1,
       accurate_item_id: null,
@@ -205,6 +207,7 @@ function createInitialDemoStore(): DemoStore {
       category_id: 'cat-cup',
       satuan: 'Pcs',
       hpp_beli: 425,
+      nilai_satuan_accurate: 420,
       penyesuaian_pasar_rp: 0,
       konversi_satuan: 1,
       accurate_item_id: null,
@@ -220,6 +223,7 @@ function createInitialDemoStore(): DemoStore {
       category_id: 'cat-lid',
       satuan: 'Pcs',
       hpp_beli: 457,
+      nilai_satuan_accurate: 450,
       penyesuaian_pasar_rp: 0,
       konversi_satuan: 1,
       accurate_item_id: null,
@@ -235,6 +239,7 @@ function createInitialDemoStore(): DemoStore {
       category_id: 'cat-paper',
       satuan: 'Pcs',
       hpp_beli: 195,
+      nilai_satuan_accurate: 190,
       penyesuaian_pasar_rp: 0,
       konversi_satuan: 1,
       accurate_item_id: null,
@@ -250,6 +255,7 @@ function createInitialDemoStore(): DemoStore {
       category_id: 'cat-pack',
       satuan: 'Pcs',
       hpp_beli: 0,
+      nilai_satuan_accurate: 0,
       penyesuaian_pasar_rp: 0,
       konversi_satuan: 1,
       accurate_item_id: null,
@@ -396,6 +402,14 @@ function buildDemoPricelist(role: UserRole): PricelistPayload {
       });
 
       const hppEfektif = Math.max(0, p.hpp_beli + p.penyesuaian_pasar_rp + ongkir);
+      const polosMargin = cat.polos_margin_rp ?? null;
+      const polosCalc = calculateTierPrices({
+        hppBeli: p.hpp_beli,
+        penyesuaianPasarRp: p.penyesuaian_pasar_rp,
+        ongkirEfektif: ongkir,
+        marginRp: polosMargin,
+        markups: demoStore.markups,
+      });
 
       return {
         id: p.id,
@@ -406,6 +420,7 @@ function buildDemoPricelist(role: UserRole): PricelistPayload {
         satuan: p.satuan,
         is_active: p.is_active,
         hpp_beli: perms.can_view_hpp ? p.hpp_beli : null,
+        nilai_satuan_accurate: perms.can_view_hpp ? p.nilai_satuan_accurate : null,
         penyesuaian_pasar_rp: perms.can_view_hpp ? p.penyesuaian_pasar_rp : null,
         konversi_satuan: perms.can_view_hpp ? p.konversi_satuan : null,
         accurate_item_id: perms.can_view_hpp ? p.accurate_item_id : null,
@@ -414,6 +429,10 @@ function buildDemoPricelist(role: UserRole): PricelistPayload {
         ongkir_override_rp: perms.can_view_hpp ? p.ongkir_override_rp : null,
         ongkir_efektif_rp: perms.can_view_hpp ? ongkir : null,
         hpp_efektif: perms.can_view_hpp ? hppEfektif : null,
+        polos_margin_rp: perms.can_view_hpp ? polosMargin : null,
+        polos_harga_dasar: perms.can_view_hpp ? polosCalc.hargaDasar : null,
+        polos_harga_crm: perms.can_view_crm_price ? polosCalc.hargaCrm : null,
+        polos_harga_sales: perms.can_view_sales_price ? polosCalc.hargaSales : null,
         tiers: tierPrices,
       };
     });
@@ -426,6 +445,7 @@ function buildDemoPricelist(role: UserRole): PricelistPayload {
     categories: demoStore.categories.map((c) => ({
       ...c,
       default_ongkir_rp: perms.can_view_hpp ? c.default_ongkir_rp : null,
+      polos_margin_rp: perms.can_view_hpp ? (c.polos_margin_rp ?? null) : null,
     })),
     products,
   };
@@ -586,14 +606,17 @@ export async function fetchAdminMargins(): Promise<CategoryTierMarginRow[]> {
 }
 
 export async function saveAdminMarginConfig(params: {
-  categories: Array<{ id: string; default_ongkir_rp: number }>;
+  categories: Array<{ id: string; default_ongkir_rp: number; polos_margin_rp: number | null }>;
   margins: CategoryTierMarginRow[];
   markups: ChannelMarkups;
 }): Promise<void> {
   if (!isSupabaseConfigured || !supabase) {
     for (const c of params.categories) {
       const target = demoStore.categories.find((x) => x.id === c.id);
-      if (target) target.default_ongkir_rp = c.default_ongkir_rp;
+      if (target) {
+        target.default_ongkir_rp = c.default_ongkir_rp;
+        target.polos_margin_rp = c.polos_margin_rp;
+      }
     }
     demoStore.margins = params.margins.map((m) => ({ ...m }));
     demoStore.markups = { ...params.markups };
@@ -603,7 +626,10 @@ export async function saveAdminMarginConfig(params: {
   for (const cat of params.categories) {
     const { error } = await supabase
       .from('categories')
-      .update({ default_ongkir_rp: cat.default_ongkir_rp })
+      .update({
+        default_ongkir_rp: cat.default_ongkir_rp,
+        polos_margin_rp: cat.polos_margin_rp,
+      })
       .eq('id', cat.id);
     if (error) throw new Error(error.message);
   }
@@ -682,11 +708,18 @@ export async function submitHppChangeRequests(
 
 export async function fetchHppChangeRequests(): Promise<HppChangeRequest[]> {
   if (!isSupabaseConfigured || !supabase) {
-    return [...demoStore.requests];
+    return demoStore.requests.map((r) => {
+      const prod = demoStore.products.find((p) => p.id === r.product_id);
+      return {
+        ...r,
+        hpp_lama: r.status === 'PENDING' && prod ? prod.hpp_beli : r.hpp_lama,
+        nilai_satuan_accurate: prod ? prod.nilai_satuan_accurate : (r.nilai_satuan_accurate ?? 0),
+      };
+    });
   }
 
   const selectCols =
-    'id, product_id, source, invoice_no, invoice_date, supplier_name, hpp_lama, hpp_baru, status, notes, created_at, reviewed_at, products(kode_barang, nama_produk, hpp_beli, categories(name))';
+    'id, product_id, source, invoice_no, invoice_date, supplier_name, hpp_lama, hpp_baru, status, notes, created_at, reviewed_at, products(kode_barang, nama_produk, hpp_beli, nilai_satuan_accurate, categories(name))';
 
   // Ambil seluruh pengajuan PENDING tanpa batas 200 baris (paginasi 1000/halaman)
   const pendingRows: Array<Record<string, unknown>> = [];
@@ -723,6 +756,7 @@ export async function fetchHppChangeRequests(): Promise<HppChangeRequest[]> {
           kode_barang: string;
           nama_produk: string;
           hpp_beli?: number;
+          nilai_satuan_accurate?: number;
           categories?: { name: string } | null;
         } | null;
       }
@@ -744,6 +778,10 @@ export async function fetchHppChangeRequests(): Promise<HppChangeRequest[]> {
       supplier_name: (row.supplier_name as string | null) ?? null,
       hpp_lama: liveHppLama,
       hpp_baru: Number(row.hpp_baru),
+      nilai_satuan_accurate:
+        prod?.nilai_satuan_accurate !== undefined && prod.nilai_satuan_accurate !== null
+          ? Number(prod.nilai_satuan_accurate)
+          : 0,
       status: reqStatus,
       notes: (row.notes as string | null) ?? null,
       created_at: String(row.created_at),
@@ -796,12 +834,13 @@ export async function approveAllHighestHppRequests(): Promise<number> {
       const winner = pool[0];
       const prod = demoStore.products.find((p) => p.id === productId);
       const currentHpp = prod ? Number(prod.hpp_beli) : winner.hpp_lama;
-      if (winner.hpp_baru <= currentHpp) continue;
+      const nilaiSatuan = prod ? Number(prod.nilai_satuan_accurate ?? 0) : 0;
+      if (winner.hpp_baru <= currentHpp || winner.hpp_baru <= nilaiSatuan) continue;
 
       winner.status = 'APPROVED';
       winner.hpp_lama = currentHpp;
       winner.reviewed_at = nowIso;
-      winner.notes = `${winner.notes ? `${winner.notes} • ` : ''}Disetujui (HPP Tertinggi > HPP Lama)`;
+      winner.notes = `${winner.notes ? `${winner.notes} • ` : ''}Disetujui (HPP Tertinggi > HPP Lama & > Nilai Satuan)`;
       if (prod) prod.hpp_beli = winner.hpp_baru;
       for (const other of list) {
         if (other.id === winner.id) continue;
@@ -860,12 +899,13 @@ export async function approveAllLowerHppRequests(): Promise<number> {
       const winner = pool[0];
       const prod = demoStore.products.find((p) => p.id === productId);
       const currentHpp = prod ? Number(prod.hpp_beli) : winner.hpp_lama;
-      if (winner.hpp_baru > currentHpp) continue;
+      const nilaiSatuan = prod ? Number(prod.nilai_satuan_accurate ?? 0) : 0;
+      if (winner.hpp_baru > currentHpp || winner.hpp_baru <= nilaiSatuan) continue;
 
       winner.status = 'APPROVED';
       winner.hpp_lama = currentHpp;
       winner.reviewed_at = nowIso;
-      winner.notes = `${winner.notes ? `${winner.notes} • ` : ''}Disetujui batch (HPP di bawah/sama dengan HPP lama)`;
+      winner.notes = `${winner.notes ? `${winner.notes} • ` : ''}Disetujui batch (Di bawah HPP Lama, aman > Nilai Satuan)`;
       if (prod) prod.hpp_beli = winner.hpp_baru;
       for (const other of list) {
         if (other.id === winner.id) continue;
@@ -994,6 +1034,7 @@ export async function saveProductDetails(params: {
         category_id: params.category_id,
         satuan: params.satuan,
         hpp_beli: Math.max(0, params.hpp_beli ?? 0),
+        nilai_satuan_accurate: 0,
         penyesuaian_pasar_rp: cleanPenyesuaian,
         konversi_satuan: cleanKonversi,
         accurate_item_id: null,
@@ -1069,6 +1110,7 @@ export async function upsertMasterProducts(
           category_id: item.category_id,
           satuan: item.satuan.trim() || 'Pcs',
           hpp_beli: item.hpp_beli,
+          nilai_satuan_accurate: 0,
           penyesuaian_pasar_rp: 0,
           konversi_satuan: 1,
           accurate_item_id: null,

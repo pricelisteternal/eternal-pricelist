@@ -115,6 +115,8 @@ describe('pricing utilities', () => {
       ongkir_override_rp: null,
       ongkir_efektif_rp: 40,
       hpp_efektif: 330,
+      polos_harga_crm: 435,
+      polos_harga_sales: 440,
       tiers: [
         {
           tier_id: 't-1000',
@@ -129,13 +131,16 @@ describe('pricing utilities', () => {
     };
 
     const salesQuote = formatWhatsAppQuote(product, 'SALES');
+    expect(salesQuote).toContain('Barang Polos: Rp 440 / Pcs');
     expect(salesQuote).toContain('Rp 551');
+    expect(salesQuote).not.toContain('435');
     expect(salesQuote).not.toContain('545');
     expect(salesQuote).not.toContain('290');
 
     const simQuote = formatWhatsAppQuote(product, 'SALES', 5000);
     expect(simQuote).toContain('Qty Order: 5.000 Pcs');
     expect(simQuote).toContain('Harga Satuan: Rp 551');
+    expect(simQuote).toContain('Barang Polos: Rp 440 / Pcs (Total Rp 2.200.000)');
     expect(simQuote).not.toContain('(Tier');
     expect(simQuote).toContain('Estimasi Total: Rp 2.755.000');
     expect(simQuote).not.toContain('Min. 1.000 Pcs:');

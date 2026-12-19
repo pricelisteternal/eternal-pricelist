@@ -11,6 +11,7 @@ interface AdminMarginSettingsProps {
 
 export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsProps) {
   const [ongkirMap, setOngkirMap] = useState<Record<string, string>>({});
+  const [polosMap, setPolosMap] = useState<Record<string, string>>({});
   const [marginMap, setMarginMap] = useState<Record<string, string>>({});
   const [crmPct, setCrmPct] = useState<string>(String(payload.markups?.CRM ?? 1));
   const [salesPct, setSalesPct] = useState<string>(String(payload.markups?.SALES ?? 2));
@@ -30,10 +31,16 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
       .then((rows) => {
         if (!active) return;
         const nextOngkir: Record<string, string> = {};
+        const nextPolos: Record<string, string> = {};
         for (const c of payload.categories) {
           nextOngkir[c.id] = String(c.default_ongkir_rp ?? 0);
+          nextPolos[c.id] =
+            c.polos_margin_rp === null || c.polos_margin_rp === undefined
+              ? ''
+              : String(c.polos_margin_rp);
         }
         setOngkirMap(nextOngkir);
+        setPolosMap(nextPolos);
 
         const nextMargins: Record<string, string> = {};
         for (const r of rows) {
@@ -59,10 +66,14 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
     setSaving(true);
     setErrorMsg(null);
     try {
-      const categoriesPayload = payload.categories.map((c) => ({
-        id: c.id,
-        default_ongkir_rp: Math.max(0, Number(ongkirMap[c.id]) || 0),
-      }));
+      const categoriesPayload = payload.categories.map((c) => {
+        const rawPolos = (polosMap[c.id] ?? '').trim();
+        return {
+          id: c.id,
+          default_ongkir_rp: Math.max(0, Number(ongkirMap[c.id]) || 0),
+          polos_margin_rp: rawPolos === '' ? null : Number(rawPolos),
+        };
+      });
 
       const marginsPayload: CategoryTierMarginRow[] = [];
       for (const c of payload.categories) {
@@ -88,7 +99,7 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
       });
 
       setConfirmOpen(false);
-      await onSaved('Setting Margin, Pengaman Harga Kategori, dan Persentase CRM/Sales diperbarui.');
+      await onSaved('Setting Margin, Pengaman Harga, Barang Polos & Persentase CRM/Sales diperbarui.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan margin.');
     } finally {
@@ -184,6 +195,7 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
             <tr>
               <th scope="col">Kategori Produk</th>
               <th scope="col">Pengaman Harga (Rp)</th>
+              <th scope="col">Barang Polos (Rp)</th>
               {payload.tiers.map((t) => (
                 <th key={t.id} scope="col">
                   {t.label}
@@ -210,6 +222,22 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
                       }))
                     }
                     className="tabular-nums min-h-10 w-24 rounded-lg border border-amber-300 bg-[var(--warn-50)] px-2.5 py-1 text-right text-sm font-bold text-amber-950"
+                  />
+                </td>
+                <td>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    aria-label={`Barang Polos ${cat.name}`}
+                    value={polosMap[cat.id] ?? ''}
+                    placeholder="—"
+                    onChange={(e) =>
+                      setPolosMap((prev) => ({
+                        ...prev,
+                        [cat.id]: e.target.value.replace(/[^0-9.-]/g, ''),
+                      }))
+                    }
+                    className="tabular-nums min-h-10 w-24 rounded-lg border border-sky-300 bg-sky-50/70 px-2.5 py-1 text-right text-sm font-bold text-sky-900 placeholder:text-[var(--ink-muted)]"
                   />
                 </td>
                 {payload.tiers.map((tier) => {

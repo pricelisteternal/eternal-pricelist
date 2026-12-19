@@ -5,6 +5,7 @@ import { fallbackPermissionsForRole } from '../services/pricelistService';
 import {
   formatNumber,
   formatRupiah,
+  formatUnitCost,
   formatWhatsAppQuote,
   pickTierForQty,
 } from '../utils/pricing';
@@ -458,6 +459,13 @@ export function PricelistCatalog({
             const hppKosong = canViewHpp && (product.hpp_beli ?? 0) <= 0;
             const hppSourceLabel = canViewHpp ? formatHppSourceLabel(product.hpp_source) : null;
             const marketAdj = product.penyesuaian_pasar_rp ?? 0;
+            const nilaiSatuan = product.nilai_satuan_accurate ?? 0;
+            const polosCrm = product.polos_harga_crm ?? null;
+            const polosSls = product.polos_harga_sales ?? null;
+            const polosSingle = canViewCrm && !canViewSales ? polosCrm : polosSls;
+            const hasPolosPrice =
+              (canViewCrm && polosCrm !== null && polosCrm > 0) ||
+              (canViewSales && polosSls !== null && polosSls > 0);
             const { crmPick, slsPick, singlePick } = getSimulationSummary(product);
             const minPrice = getLowestSellPrice(product, canViewSales, canViewCrm);
 
@@ -489,6 +497,11 @@ export function PricelistCatalog({
                         Beli: <strong className="text-[var(--ink-primary)]">{formatNumber(product.hpp_beli)}</strong>
                         {hppSourceLabel ? ` (${hppSourceLabel})` : ''}
                       </span>
+                      {nilaiSatuan > 0 && (
+                        <span>
+                          Stn: <strong className="text-slate-700">{formatUnitCost(nilaiSatuan)}</strong>
+                        </span>
+                      )}
                       {marketAdj !== 0 && (
                         <span className="font-semibold text-amber-700">
                           {marketAdj > 0 ? `+${formatNumber(marketAdj)}` : formatNumber(marketAdj)} pasar
@@ -497,6 +510,19 @@ export function PricelistCatalog({
                       <span>
                         Efektif: <strong className="text-[var(--danger-600)]">{formatNumber(product.hpp_efektif)}</strong>
                       </span>
+                    </div>
+                  )}
+                  {hasPolosPrice && (
+                    <div className="tabular-nums text-[11px] font-semibold text-sky-700">
+                      {showDualChannels ? (
+                        <>
+                          Polos: {polosCrm ? `CRM ${formatNumber(polosCrm)}` : ''}
+                          {polosCrm && polosSls ? ' • ' : ''}
+                          {polosSls ? `SLS ${formatNumber(polosSls)}` : ''}
+                        </>
+                      ) : (
+                        <>Barang Polos: {formatRupiah(polosSingle)}</>
+                      )}
                     </div>
                   )}
                 </div>
@@ -568,10 +594,12 @@ export function PricelistCatalog({
                 {canViewHpp && (
                   <>
                     <th scope="col">HPP Beli</th>
+                    <th scope="col">Nilai Satuan</th>
                     <th scope="col">Pengaman Harga</th>
                     <th scope="col">HPP Efektif</th>
                   </>
                 )}
+                <th scope="col">Barang Polos</th>
                 {payload.tiers.map((tier) => (
                   <th key={tier.id} scope="col">
                     {tier.label}
@@ -591,6 +619,11 @@ export function PricelistCatalog({
                 const hppSourceLabel = canViewHpp ? formatHppSourceLabel(product.hpp_source) : null;
                 const { crmPick, slsPick, singlePick } = getSimulationSummary(product);
                 const marketAdj = product.penyesuaian_pasar_rp ?? 0;
+                const nilaiSatuan = product.nilai_satuan_accurate ?? 0;
+                const polosMargin = product.polos_margin_rp ?? null;
+                const polosCrm = product.polos_harga_crm ?? null;
+                const polosSls = product.polos_harga_sales ?? null;
+                const polosSingle = canViewCrm && !canViewSales ? polosCrm : polosSls;
 
                 return (
                   <tr key={product.id}>
@@ -628,6 +661,9 @@ export function PricelistCatalog({
                             </div>
                           )}
                         </td>
+                        <td data-label="Nilai Satuan" className="font-medium text-slate-700">
+                          {nilaiSatuan > 0 ? formatUnitCost(nilaiSatuan) : '—'}
+                        </td>
                         <td data-label="Pengaman Harga" className="text-[var(--ink-secondary)]">
                           +{formatNumber(product.ongkir_efektif_rp)}
                           {product.ongkir_override_rp !== null && (
@@ -642,6 +678,42 @@ export function PricelistCatalog({
                         </td>
                       </>
                     )}
+
+                    <td data-label="Barang Polos">
+                      {canViewHpp || showDualChannels ? (
+                        polosMargin === null ? (
+                          <span className="text-xs text-[var(--ink-muted)]" title="Margin barang polos belum diatur">
+                            —
+                          </span>
+                        ) : (product.hpp_beli ?? 0) + marketAdj <= 0 ? (
+                          <span className="text-xs text-[var(--ink-muted)]">
+                            +{formatNumber(polosMargin)}
+                          </span>
+                        ) : (
+                          <div className="flex flex-col items-end leading-tight">
+                            {canViewCrm && (
+                              <span className="text-xs font-bold text-blue-700">
+                                CRM: {formatNumber(polosCrm)}
+                              </span>
+                            )}
+                            {canViewSales && (
+                              <span className="text-xs font-bold text-[var(--brand-700)]">
+                                SLS: {formatNumber(polosSls)}
+                              </span>
+                            )}
+                            {canViewHpp && (
+                              <span className="text-[10px] text-[var(--ink-muted)]">
+                                Mrg +{formatNumber(polosMargin)}
+                              </span>
+                            )}
+                          </div>
+                        )
+                      ) : (
+                        <span className="font-bold text-[var(--ink-primary)]">
+                          {polosSingle !== null && polosSingle > 0 ? formatRupiah(polosSingle) : '—'}
+                        </span>
+                      )}
+                    </td>
 
                     {product.tiers.map((tier) => {
                       if (canViewHpp || showDualChannels) {
@@ -694,7 +766,7 @@ export function PricelistCatalog({
                     <td data-label={parsedSimQty > 0 ? `Estimasi (${formatNumber(parsedSimQty)})` : 'Estimasi'}>
                       {parsedSimQty > 0 ? (
                         showDualChannels ? (
-                          crmPick || slsPick ? (
+                          crmPick || slsPick || polosCrm || polosSls ? (
                             <div className="flex flex-col items-end gap-0.5 leading-tight">
                               {crmPick && (
                                 <span className="text-xs font-bold text-blue-700">
@@ -708,21 +780,41 @@ export function PricelistCatalog({
                                   {formatNumber(slsPick.unitPrice)})
                                 </span>
                               )}
-                              <span className="text-[10px] text-[var(--ink-muted)]">
-                                Tier {(slsPick ?? crmPick)!.tier.label}
-                              </span>
+                              {(slsPick || crmPick) && (
+                                <span className="text-[10px] text-[var(--ink-muted)]">
+                                  Tier {(slsPick ?? crmPick)!.tier.label}
+                                </span>
+                              )}
+                              {(polosCrm || polosSls) && (
+                                <span className="text-[10px] font-semibold text-sky-700">
+                                  Polos:{' '}
+                                  {polosCrm ? `C ${formatRupiah(polosCrm * parsedSimQty)}` : ''}
+                                  {polosCrm && polosSls ? ' / ' : ''}
+                                  {polosSls ? `S ${formatRupiah(polosSls * parsedSimQty)}` : ''}
+                                </span>
+                              )}
                             </div>
                           ) : (
                             <span className="text-xs text-[var(--ink-muted)]">—</span>
                           )
-                        ) : singlePick ? (
+                        ) : singlePick || (polosSingle !== null && polosSingle > 0) ? (
                           <div className="flex flex-col items-end leading-tight">
-                            <span className="font-bold text-[var(--brand-700)]">
-                              {formatRupiah(singlePick.unitPrice * parsedSimQty)}
-                            </span>
-                            <span className="text-[11px] text-[var(--ink-muted)]">
-                              @{formatNumber(singlePick.unitPrice)} ({singlePick.tier.label})
-                            </span>
+                            {singlePick && (
+                              <>
+                                <span className="font-bold text-[var(--brand-700)]">
+                                  {formatRupiah(singlePick.unitPrice * parsedSimQty)}
+                                </span>
+                                <span className="text-[11px] text-[var(--ink-muted)]">
+                                  @{formatNumber(singlePick.unitPrice)} ({singlePick.tier.label})
+                                </span>
+                              </>
+                            )}
+                            {polosSingle !== null && polosSingle > 0 && (
+                              <span className="text-[11px] font-semibold text-sky-700">
+                                Polos: {formatRupiah(polosSingle * parsedSimQty)} (@
+                                {formatNumber(polosSingle)})
+                              </span>
+                            )}
                           </div>
                         ) : (
                           <span className="text-xs text-[var(--ink-muted)]">—</span>
@@ -819,6 +911,14 @@ export function PricelistCatalog({
             const hppKosong = canViewHpp && (p.hpp_beli ?? 0) <= 0;
             const hppSourceLabel = canViewHpp ? formatHppSourceLabel(p.hpp_source) : null;
             const marketAdj = p.penyesuaian_pasar_rp ?? 0;
+            const nilaiSatuan = p.nilai_satuan_accurate ?? 0;
+            const polosMargin = p.polos_margin_rp ?? null;
+            const polosCrm = p.polos_harga_crm ?? null;
+            const polosSls = p.polos_harga_sales ?? null;
+            const polosSingle = canViewCrm && !canViewSales ? polosCrm : polosSls;
+            const hasPolos =
+              (canViewCrm && polosCrm !== null && polosCrm > 0) ||
+              (canViewSales && polosSls !== null && polosSls > 0);
             const { crmPick, slsPick, singlePick } = getSimulationSummary(p);
             const activeMinQty = (slsPick ?? crmPick ?? singlePick)?.tier.min_qty ?? null;
 
@@ -866,7 +966,7 @@ export function PricelistCatalog({
                         </span>
                       )}
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-2 gap-2">
                       <div>
                         <div className="text-[11px] text-[var(--ink-muted)]">HPP Beli</div>
                         <div className="font-bold text-[var(--ink-primary)]">
@@ -877,6 +977,12 @@ export function PricelistCatalog({
                             {marketAdj > 0 ? `+${formatNumber(marketAdj)}` : formatNumber(marketAdj)} pasar
                           </div>
                         )}
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-[var(--ink-muted)]">Nilai Satuan</div>
+                        <div className="font-bold text-slate-700">
+                          {nilaiSatuan > 0 ? formatUnitCost(nilaiSatuan) : '—'}
+                        </div>
                       </div>
                       <div>
                         <div className="text-[11px] text-[var(--ink-muted)]">Pengaman Harga</div>
@@ -962,6 +1068,14 @@ export function PricelistCatalog({
                               )}
                             </div>
                           </div>
+                          {hasPolos && (
+                            <div className="rounded-xl border border-sky-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-sky-800">
+                              Barang Polos:{' '}
+                              {polosCrm ? `CRM ${formatRupiah(polosCrm * parsedSimQty)} (@${formatNumber(polosCrm)})` : ''}
+                              {polosCrm && polosSls ? ' • ' : ''}
+                              {polosSls ? `SLS ${formatRupiah(polosSls * parsedSimQty)} (@${formatNumber(polosSls)})` : ''}
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <div className="border-t border-emerald-700/15 pt-2 text-xs text-[var(--ink-muted)]">
@@ -969,23 +1083,30 @@ export function PricelistCatalog({
                         </div>
                       )
                     ) : singlePick ? (
-                      <div className="flex items-center justify-between border-t border-emerald-700/15 pt-2 text-xs">
-                        <div>
-                          <div className="font-semibold text-[var(--ink-primary)]">
-                            Tier {singlePick.tier.label}
+                      <div className="space-y-1 border-t border-emerald-700/15 pt-2 text-xs">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <div className="font-semibold text-[var(--ink-primary)]">
+                              Tier {singlePick.tier.label}
+                            </div>
+                            <div className="text-[var(--ink-muted)]">
+                              @{formatNumber(singlePick.unitPrice)} / {p.satuan}
+                            </div>
                           </div>
-                          <div className="text-[var(--ink-muted)]">
-                            @{formatNumber(singlePick.unitPrice)} / {p.satuan}
+                          <div className="text-right">
+                            <div className="text-sm font-bold text-[var(--brand-700)]">
+                              {formatRupiah(singlePick.unitPrice * parsedSimQty)}
+                            </div>
+                            <div className="text-[11px] text-[var(--ink-muted)]">
+                              {formatNumber(parsedSimQty)} {p.satuan}
+                            </div>
                           </div>
                         </div>
-                        <div className="text-right">
-                          <div className="text-sm font-bold text-[var(--brand-700)]">
-                            {formatRupiah(singlePick.unitPrice * parsedSimQty)}
+                        {polosSingle !== null && polosSingle > 0 && (
+                          <div className="rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-sky-800">
+                            Barang Polos: {formatRupiah(polosSingle * parsedSimQty)} (@{formatNumber(polosSingle)} / {p.satuan})
                           </div>
-                          <div className="text-[11px] text-[var(--ink-muted)]">
-                            {formatNumber(parsedSimQty)} {p.satuan}
-                          </div>
-                        </div>
+                        )}
                       </div>
                     ) : (
                       <div className="border-t border-emerald-700/15 pt-2 text-xs text-[var(--ink-muted)]">
@@ -999,7 +1120,39 @@ export function PricelistCatalog({
                   )}
                 </div>
 
-                {/* Grid 9 Tier Ringkas */}
+                {/* Harga Barang Polos & Grid 9 Tier Ringkas */}
+                {(hasPolos || (canViewHpp && polosMargin !== null)) && (
+                  <div className="tabular-nums flex items-center justify-between rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs">
+                    <div>
+                      <div className="font-bold text-sky-900">Barang Polos</div>
+                      {canViewHpp && polosMargin !== null && (
+                        <div className="text-[10px] text-[var(--ink-muted)]">
+                          Margin +{formatNumber(polosMargin)}
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-right font-bold">
+                      {showDualChannels ? (
+                        <div className="leading-tight">
+                          {polosCrm ? (
+                            <div className="text-blue-700">CRM: {formatRupiah(polosCrm)}</div>
+                          ) : null}
+                          {polosSls ? (
+                            <div className="text-[var(--brand-700)]">SLS: {formatRupiah(polosSls)}</div>
+                          ) : null}
+                          {!polosCrm && !polosSls && (
+                            <span className="text-[var(--ink-muted)]">HPP belum diisi</span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-[var(--ink-primary)]">
+                          {polosSingle !== null && polosSingle > 0 ? formatRupiah(polosSingle) : '—'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="tabular-nums">
                   <div className="mb-1.5 flex items-center justify-between text-xs text-[var(--ink-muted)]">
                     <span className="font-semibold">Daftar Harga {p.tiers.length} Tier</span>

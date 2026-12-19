@@ -477,7 +477,7 @@ Deno.serve(async (req) => {
 
       const [{ data: mappings }, { data: existingProducts }, { data: pendingReqs }] = await Promise.all([
         adminClient.from('accurate_category_mappings').select('*'),
-        adminClient.from('products').select('id, kode_barang, nama_produk, category_id, hpp_beli, konversi_satuan, is_active, accurate_item_id'),
+        adminClient.from('products').select('id, kode_barang, nama_produk, category_id, hpp_beli, nilai_satuan_accurate, konversi_satuan, is_active, accurate_item_id'),
         adminClient.from('hpp_change_requests').select('product_id, invoice_no, hpp_baru').eq('status', 'PENDING'),
       ]);
 
@@ -726,6 +726,7 @@ Deno.serve(async (req) => {
 
       const newProducts: Array<Record<string, unknown>> = [];
       const hppChanges: Array<Record<string, unknown>> = [];
+      const nilaiSatuanUpdates: Array<{ id: string; nilai_satuan_accurate: number }> = [];
       let skippedByCategory = 0;
       let unchangedCount = 0;
 
@@ -742,8 +743,20 @@ Deno.serve(async (req) => {
         const existing = prodByAccId.get(item.id) ?? prodByKode.get(item.no.trim().toUpperCase());
         const conv = Number(existing?.konversi_satuan ?? 1) || 1;
         const baseUnitLabel = String(item.unit1?.name ?? 'Pcs').trim();
-        const avgUnitHpp = ceilHpp1(Number(item.avgCost ?? item.cost ?? 0) / conv);
+        const rawAvgPerUnit = Number(item.avgCost ?? item.cost ?? 0) / conv;
+        const nilaiSatuanAccurate = roundHpp2(rawAvgPerUnit);
+        const avgUnitHpp = ceilHpp1(rawAvgPerUnit);
         const currentHpp = ceilHpp1(Number(existing?.hpp_beli ?? 0));
+
+        if (
+          existing &&
+          Math.abs(nilaiSatuanAccurate - Number(existing.nilai_satuan_accurate ?? 0)) >= 0.01
+        ) {
+          nilaiSatuanUpdates.push({
+            id: existing.id,
+            nilai_satuan_accurate: nilaiSatuanAccurate,
+          });
+        }
 
         // Convert invoice candidates to per-Pcs & CEIL Rp 1, deduplicate per (vendor, rounded unitHpp), keeping newest invoice
         const rawConverted = (invoicesByItemId.get(item.id) ?? []).map((inv) => {
@@ -890,6 +903,7 @@ Deno.serve(async (req) => {
             category_id: targetCatId,
             satuan: baseUnitLabel || 'Pcs',
             hpp_beli: recommendedMaxHpp,
+            nilai_satuan_accurate: nilaiSatuanAccurate,
             hpp_source: rawInvoices.length > 0 ? 'ACCURATE_API' : 'ACCURATE_AVG',
           });
           for (const cp of candidateProposals) {
@@ -932,6 +946,19 @@ Deno.serve(async (req) => {
         }
       }
 
+      // Perbarui nilai_satuan_accurate terbaru dari Barang & Jasa Accurate (tanpa mengubah HPP jual)
+      for (let i = 0; i < nilaiSatuanUpdates.length; i += 10) {
+        const chunk = nilaiSatuanUpdates.slice(i, i + 10);
+        await Promise.all(
+          chunk.map((u) =>
+            adminClient
+              .from('products')
+              .update({ nilai_satuan_accurate: u.nilai_satuan_accurate })
+              .eq('id', u.id)
+          )
+        );
+      }
+
       const deactivatedItems = (existingProducts ?? [])
         .filter((p) => p.accurate_item_id && p.is_active && !seenAccIds.has(p.accurate_item_id))
         .map((p) => ({ id: p.id, kode_barang: p.kode_barang, nama_produk: p.nama_produk }));
@@ -967,6 +994,7 @@ Deno.serve(async (req) => {
           satuan: String(np.satuan ?? 'Pcs'),
           // New items wait at HPP 0 until Admin approves their HPP in Approval Harga
           hpp_beli: 0,
+          nilai_satuan_accurate: Math.max(0, Number(np.nilai_satuan_accurate ?? 0)),
           accurate_item_id: Number(np.accurate_item_id) || null,
           accurate_category_name: np.accurate_category_name ? String(np.accurate_category_name) : null,
           hpp_source: 'ACCURATE_API',
