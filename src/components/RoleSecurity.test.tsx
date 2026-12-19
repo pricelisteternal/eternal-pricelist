@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('../lib/supabase', () => ({
@@ -569,6 +569,17 @@ describe('Role-based access control & approval workflow', () => {
     await user.click(screen.getByRole('button', { name: /Semua Tanggal \(7\)/i }));
     expect(screen.getByText(/16 oz Lama Bulan Lalu/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /ACC Semua Tertinggi \(2 Produk\)/i })).toBeInTheDocument();
+
+    // Klik ACC Semua Tertinggi -> modal konfirmasi menampilkan daftar produk beserta HPP Lama & HPP Baru sebelum klik Ya
+    await user.click(screen.getByRole('button', { name: /ACC Semua Tertinggi \(2 Produk\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Daftar yang akan disetujui \(2\)/i)).toBeInTheDocument();
+    });
+    const dialogEl = screen.getByRole('dialog');
+    expect(within(dialogEl).getByText(/#PI\.2026\.12\.00080/i)).toBeInTheDocument();
+    expect(within(dialogEl).getByText(/\(100049\)/i)).toBeInTheDocument();
+    expect(within(dialogEl).getByText(/16 oz Lama Bulan Lalu/i)).toBeInTheDocument();
+    await user.click(within(dialogEl).getByRole('button', { name: /^Batal$/i }));
   });
 
   it('allows ADMINISTRATOR to click product name in Approval Harga to open Edit Produk modal and save HPP directly', async () => {

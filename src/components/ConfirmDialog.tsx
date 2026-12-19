@@ -7,6 +7,7 @@ interface ConfirmDialogProps {
   confirmLabel?: string;
   cancelLabel?: string;
   tone?: 'primary' | 'danger';
+  size?: 'md' | 'lg';
   busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
@@ -24,6 +25,7 @@ export function ConfirmDialog({
   confirmLabel = 'Konfirmasi',
   cancelLabel = 'Batal',
   tone = 'primary',
+  size = 'md',
   busy = false,
   onConfirm,
   onCancel,
@@ -68,36 +70,42 @@ export function ConfirmDialog({
   }, [open, busy, onCancel]);
 
   return (
-    <dialog ref={dialogRef} aria-labelledby={titleId}>
-      <div className="p-6">
-        <h2 id={titleId} className="text-lg font-bold text-[var(--ink-primary)] tracking-tight">
-          {title}
-        </h2>
-        <p className="mt-2 text-sm text-[var(--ink-secondary)]">{description}</p>
-        {children && <div className="mt-4">{children}</div>}
-        <div className="mt-6 flex items-center justify-end gap-3">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onCancel}
-            className="min-h-11 rounded-lg border border-[var(--border-strong)] bg-white px-4 py-2 text-sm font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--bg-subtle)] disabled:opacity-50"
-          >
-            {cancelLabel}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onConfirm}
-            className={`min-h-11 rounded-lg px-4 py-2 text-sm font-semibold text-white transition disabled:opacity-50 ${
-              tone === 'danger'
-                ? 'bg-[var(--danger-600)] hover:bg-red-800'
-                : 'bg-[var(--brand-700)] hover:bg-[var(--brand-600)]'
-            }`}
-          >
-            {busy ? 'Memproses...' : confirmLabel}
-          </button>
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      className={size === 'lg' ? 'dialog-wide' : undefined}
+    >
+      {open && (
+        <div className="p-6">
+          <h2 id={titleId} className="text-lg font-bold text-[var(--ink-primary)] tracking-tight">
+            {title}
+          </h2>
+          <p className="mt-2 text-sm text-[var(--ink-secondary)]">{description}</p>
+          {children && <div className="mt-4">{children}</div>}
+          <div className="mt-6 flex items-center justify-end gap-3">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onCancel}
+              className="min-h-11 rounded-lg border border-[var(--border-strong)] bg-white px-4 py-2 text-sm font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+            >
+              {cancelLabel}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onConfirm}
+              className={`min-h-11 rounded-lg px-4 py-2 text-sm font-semibold text-white transition disabled:opacity-50 ${
+                tone === 'danger'
+                  ? 'bg-[var(--danger-600)] hover:bg-red-800'
+                  : 'bg-[var(--brand-700)] hover:bg-[var(--brand-600)]'
+              }`}
+            >
+              {busy ? 'Memproses...' : confirmLabel}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </dialog>
   );
 }

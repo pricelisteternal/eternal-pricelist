@@ -60,6 +60,141 @@ function formatShortDateLabel(isoDate: string): string {
   });
 }
 
+function sortByProductName(items: HppChangeRequest[]): HppChangeRequest[] {
+  return [...items].sort((a, b) =>
+    (a.nama_produk ?? a.product_id).localeCompare(b.nama_produk ?? b.product_id)
+  );
+}
+
+function pickBestPendingByProduct(items: HppChangeRequest[]): Map<string, HppChangeRequest> {
+  const hasNormal = new Set<string>();
+  for (const r of items) {
+    if (r.status === 'PENDING' && !isUnitAnomalyNote(r.notes)) {
+      hasNormal.add(r.product_id);
+    }
+  }
+  const winners = new Map<string, HppChangeRequest>();
+  for (const r of items) {
+    if (r.status !== 'PENDING') continue;
+    if (hasNormal.has(r.product_id) && isUnitAnomalyNote(r.notes)) continue;
+    const prev = winners.get(r.product_id);
+    if (
+      !prev ||
+      r.hpp_baru > prev.hpp_baru ||
+      (r.hpp_baru === prev.hpp_baru &&
+        `${getRequestEffDate(r)}|${r.created_at}`.localeCompare(
+          `${getRequestEffDate(prev)}|${prev.created_at}`
+        ) > 0)
+    ) {
+      winners.set(r.product_id, r);
+    }
+  }
+  return winners;
+}
+
+interface ApprovalPreviewListProps {
+  items: HppChangeRequest[];
+  actionKind: 'APPROVE' | 'REJECT';
+  onEditManual?: (req: HppChangeRequest) => void;
+}
+
+function ApprovalPreviewList({ items, actionKind, onEditManual }: ApprovalPreviewListProps) {
+  if (items.length === 0) return null;
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between text-xs font-semibold text-[var(--ink-secondary)]">
+        <span>
+          Daftar {actionKind === 'APPROVE' ? 'yang akan disetujui' : 'yang akan ditolak'} ({items.length})
+        </span>
+        <span className="text-[11px] font-normal text-[var(--ink-muted)]">
+          Cek HPP Lama, Nilai Satuan &amp; HPP Baru sebelum konfirmasi
+        </span>
+      </div>
+      <div className="max-h-64 divide-y divide-[var(--border-subtle)] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)]">
+        {items.map((req) => {
+          const diff = req.hpp_baru - req.hpp_lama;
+          const diffPct =
+            req.hpp_lama > 0 ? ((diff / req.hpp_lama) * 100).toFixed(1) : null;
+          const nilaiSatuan = ceilRupiah(req.nilai_satuan_accurate ?? 0);
+
+          return (
+            <div
+              key={req.id}
+              className="flex flex-col gap-1.5 px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-bold text-[var(--ink-primary)]">
+                    {req.nama_produk ?? req.product_id}
+                  </span>
+                  {req.kode_barang && (
+                    <span className="font-mono-code text-[11px] text-[var(--ink-muted)]">
+                      ({req.kode_barang})
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                  {req.invoice_no ? `#${req.invoice_no}` : req.source}
+                  {req.invoice_date ? ` • ${req.invoice_date}` : ''}
+                  {req.supplier_name ? ` • ${req.supplier_name}` : ''}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                <div className="text-left sm:text-right">
+                  <div className="tabular-nums flex items-center gap-1.5">
+                    <span className="text-[var(--ink-muted)]">
+                      {formatUnitCost(req.hpp_lama)}
+                    </span>
+                    <span aria-hidden="true" className="text-[var(--ink-muted)]">
+                      →
+                    </span>
+                    <strong
+                      className={
+                        actionKind === 'REJECT'
+                          ? 'text-[var(--danger-600)]'
+                          : 'text-[var(--brand-700)]'
+                      }
+                    >
+                      {formatUnitCost(req.hpp_baru)}
+                    </strong>
+                    <span
+                      className={`font-semibold ${
+                        diff > 0
+                          ? 'text-[var(--danger-600)]'
+                          : diff < 0
+                            ? 'text-[var(--brand-700)]'
+                            : 'text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      ({diff > 0 ? `+${formatNumber(diff)}` : formatNumber(diff)}
+                      {diffPct !== null ? ` / ${diff > 0 ? '+' : ''}${diffPct}%` : ''})
+                    </span>
+                  </div>
+                  <p className="tabular-nums text-[10px] text-[var(--ink-muted)]">
+                    Nilai Satuan: {nilaiSatuan > 0 ? formatUnitCost(nilaiSatuan) : '—'}
+                  </p>
+                </div>
+
+                {onEditManual && (
+                  <button
+                    type="button"
+                    onClick={() => onEditManual(req)}
+                    className="rounded-lg border border-[var(--border-strong)] bg-white px-2 py-1 text-[11px] font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                  >
+                    Isi Manual
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 interface AdminApprovalQueueProps {
   requests: HppChangeRequest[];
   loading: boolean;
@@ -206,48 +341,41 @@ export function AdminApprovalQueue({
 
   const {
     highestRisingIdByProduct,
+    highestRisingCandidates,
+    newProductCandidates,
+    lowerSafeCandidates,
+    lowerRejectCandidates,
     risingProductCount,
     newProductCount,
     lowerOnlyProductCount,
     lowerPendingCount,
     pendingIdsSet,
   } = useMemo(() => {
-    const hasNormalByProduct = new Set<string>();
-    const bestCandidateByProduct = new Map<string, HppChangeRequest>();
     const pendingSet = new Set<string>();
-    let lowerCount = 0;
+    const lowerReqs: HppChangeRequest[] = [];
 
     for (const r of dateScopedRequests) {
       if (r.status === 'PENDING') {
         pendingSet.add(r.id);
-        if (!isUnitAnomalyNote(r.notes)) {
-          hasNormalByProduct.add(r.product_id);
+        if (r.hpp_lama > 0 && r.hpp_baru <= r.hpp_lama) {
+          lowerReqs.push(r);
         }
       }
     }
 
-    for (const r of dateScopedRequests) {
-      if (r.status !== 'PENDING') continue;
-      if (r.hpp_lama > 0 && r.hpp_baru <= r.hpp_lama) {
-        lowerCount += 1;
-      }
-      if (hasNormalByProduct.has(r.product_id) && isUnitAnomalyNote(r.notes)) continue;
-      const prev = bestCandidateByProduct.get(r.product_id);
-      if (!prev || r.hpp_baru > prev.hpp_baru) {
-        bestCandidateByProduct.set(r.product_id, r);
-      }
-    }
-
+    const bestCandidateByProduct = pickBestPendingByProduct(dateScopedRequests);
     const risingWinnerIds = new Map<string, string>();
-    let newProdCount = 0;
-    let lowerProdCount = 0;
+    const risingList: HppChangeRequest[] = [];
+    const newList: HppChangeRequest[] = [];
+    const lowerSafeList: HppChangeRequest[] = [];
+
     for (const [productId, winner] of bestCandidateByProduct.entries()) {
       const nilaiSatuan = ceilRupiah(winner.nilai_satuan_accurate ?? 0);
 
       // Opsi X: Produk Baru (HPP Lama = 0) dipisah dari ACC Semua Tertinggi
       if (winner.hpp_lama <= 0) {
         if (winner.hpp_baru > 0 && (nilaiSatuan <= 0 || winner.hpp_baru > nilaiSatuan)) {
-          newProdCount += 1;
+          newList.push(winner);
         }
         continue;
       }
@@ -257,17 +385,22 @@ export function AdminApprovalQueue({
 
       if (winner.hpp_baru > winner.hpp_lama) {
         risingWinnerIds.set(productId, winner.id);
+        risingList.push(winner);
       } else {
-        lowerProdCount += 1;
+        lowerSafeList.push(winner);
       }
     }
 
     return {
       highestRisingIdByProduct: risingWinnerIds,
+      highestRisingCandidates: sortByProductName(risingList),
+      newProductCandidates: sortByProductName(newList),
+      lowerSafeCandidates: sortByProductName(lowerSafeList),
+      lowerRejectCandidates: sortByProductName(lowerReqs),
       risingProductCount: risingWinnerIds.size,
-      newProductCount: newProdCount,
-      lowerOnlyProductCount: lowerProdCount,
-      lowerPendingCount: lowerCount,
+      newProductCount: newList.length,
+      lowerOnlyProductCount: lowerSafeList.length,
+      lowerPendingCount: lowerReqs.length,
       pendingIdsSet: pendingSet,
     };
   }, [dateScopedRequests]);
@@ -311,6 +444,17 @@ export function AdminApprovalQueue({
     () => new Set(effectiveSelectedIds),
     [effectiveSelectedIds]
   );
+
+  const selectedPreviewCandidates = useMemo(() => {
+    if (!selectedBatchDecision) return [];
+    const chosenRows = requests.filter(
+      (r) => r.status === 'PENDING' && effectiveSelectedSet.has(r.id)
+    );
+    if (selectedBatchDecision === 'REJECT') {
+      return sortByProductName(chosenRows);
+    }
+    return sortByProductName(Array.from(pickBestPendingByProduct(chosenRows).values()));
+  }, [requests, effectiveSelectedSet, selectedBatchDecision]);
 
   const selectableFilteredIds = useMemo(
     () => filtered.filter((r) => r.status === 'PENDING').map((r) => r.id),
@@ -1101,6 +1245,7 @@ export function AdminApprovalQueue({
 
       <ConfirmDialog
         open={Boolean(pendingAction)}
+        size="lg"
         title={
           pendingAction?.decision === 'APPROVE'
             ? 'Setujui Perubahan HPP?'
@@ -1125,23 +1270,40 @@ export function AdminApprovalQueue({
           if (!busy) setPendingAction(null);
         }}
       >
-        <div>
-          <label htmlFor={notesId} className="mb-1 block text-xs font-semibold text-[var(--ink-secondary)]">
-            Catatan Keputusan (Opsional)
-          </label>
-          <input
-            id={notesId}
-            type="text"
-            value={decisionNotes}
-            onChange={(e) => setDecisionNotes(e.target.value)}
-            placeholder="Contoh: Sesuai faktur pembelian supplier"
-            className="min-h-11 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
-          />
+        <div className="space-y-3">
+          {pendingAction && (
+            <ApprovalPreviewList
+              items={[pendingAction.req]}
+              actionKind={pendingAction.decision}
+              onEditManual={
+                canOpenProductModal
+                  ? (req) => {
+                      setPendingAction(null);
+                      openProductEditor(req);
+                    }
+                  : undefined
+              }
+            />
+          )}
+          <div>
+            <label htmlFor={notesId} className="mb-1 block text-xs font-semibold text-[var(--ink-secondary)]">
+              Catatan Keputusan (Opsional)
+            </label>
+            <input
+              id={notesId}
+              type="text"
+              value={decisionNotes}
+              onChange={(e) => setDecisionNotes(e.target.value)}
+              placeholder="Contoh: Sesuai faktur pembelian supplier"
+              className="min-h-11 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
+            />
+          </div>
         </div>
       </ConfirmDialog>
 
       <ConfirmDialog
         open={confirmBatchOpen}
+        size="lg"
         title={`ACC HPP Tertinggi (${risingProductCount} Produk)?`}
         description={`Berlaku untuk periode ${dateScopeLabel}. Hanya produk existing (HPP Lama > 0) yang memiliki Nilai Satuan > 0 serta HPP Baru lebih tinggi dari HPP Lama dan Nilai Satuan yang akan disetujui (produk baru Rp 0 dipisah ke ACC Produk Baru).`}
         confirmLabel="Ya, ACC Semua Tertinggi"
@@ -1165,10 +1327,24 @@ export function AdminApprovalQueue({
             }
           })();
         }}
-      />
+      >
+        <ApprovalPreviewList
+          items={highestRisingCandidates}
+          actionKind="APPROVE"
+          onEditManual={
+            canOpenProductModal
+              ? (req) => {
+                  setConfirmBatchOpen(false);
+                  openProductEditor(req);
+                }
+              : undefined
+          }
+        />
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={confirmNewProductsOpen}
+        size="lg"
         title={`ACC Produk Baru (${newProductCount} Produk)?`}
         description={`Berlaku untuk periode ${dateScopeLabel}. Khusus produk baru dengan HPP Lama Rp 0 (memakai nilai faktur tertinggi bila ada > 1 faktur, dan melewati baris yang ≤ Nilai Satuan bila ada).`}
         confirmLabel="Ya, ACC Produk Baru"
@@ -1190,10 +1366,24 @@ export function AdminApprovalQueue({
             }
           })();
         }}
-      />
+      >
+        <ApprovalPreviewList
+          items={newProductCandidates}
+          actionKind="APPROVE"
+          onEditManual={
+            canOpenProductModal
+              ? (req) => {
+                  setConfirmNewProductsOpen(false);
+                  openProductEditor(req);
+                }
+              : undefined
+          }
+        />
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={confirmRejectLowerOpen}
+        size="lg"
         title={`Tolak ${lowerPendingCount} Pengajuan di Bawah HPP Lama?`}
         description={`Berlaku untuk periode ${dateScopeLabel}. Seluruh pengajuan dalam periode tersebut dengan HPP Baru lebih rendah atau sama dengan HPP Lama akan ditolak otomatis tanpa mengubah harga jual aktif.`}
         confirmLabel="Ya, Tolak yang Lebih Rendah"
@@ -1215,10 +1405,24 @@ export function AdminApprovalQueue({
             }
           })();
         }}
-      />
+      >
+        <ApprovalPreviewList
+          items={lowerRejectCandidates}
+          actionKind="REJECT"
+          onEditManual={
+            canOpenProductModal
+              ? (req) => {
+                  setConfirmRejectLowerOpen(false);
+                  openProductEditor(req);
+                }
+              : undefined
+          }
+        />
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={confirmApproveLowerOpen}
+        size="lg"
         title={`ACC di Bawah HPP Lama (${lowerOnlyProductCount} Produk)?`}
         description={`Berlaku untuk periode ${dateScopeLabel}. Seluruh produk dengan nilai tertinggi di bawah/sama dengan HPP Lama namun tetap lebih tinggi dari Nilai Satuan Accurate akan disetujui (HPP produk turun mengikuti faktur tertinggi yang aman > Nilai Satuan). Baris yang ≤ Nilai Satuan atau [CEK SATUAN] ditahan otomatis.`}
         confirmLabel="Ya, ACC di Bawah HPP Lama"
@@ -1240,10 +1444,24 @@ export function AdminApprovalQueue({
             }
           })();
         }}
-      />
+      >
+        <ApprovalPreviewList
+          items={lowerSafeCandidates}
+          actionKind="APPROVE"
+          onEditManual={
+            canOpenProductModal
+              ? (req) => {
+                  setConfirmApproveLowerOpen(false);
+                  openProductEditor(req);
+                }
+              : undefined
+          }
+        />
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={Boolean(selectedBatchDecision)}
+        size="lg"
         title={
           selectedBatchDecision === 'APPROVE'
             ? `ACC ${effectiveSelectedIds.length} Pengajuan Terpilih?`
@@ -1289,21 +1507,37 @@ export function AdminApprovalQueue({
           })();
         }}
       >
-        <div>
-          <label
-            htmlFor={selectedNotesId}
-            className="mb-1 block text-xs font-semibold text-[var(--ink-secondary)]"
-          >
-            Catatan Keputusan (Opsional)
-          </label>
-          <input
-            id={selectedNotesId}
-            type="text"
-            value={selectedDecisionNotes}
-            onChange={(e) => setSelectedDecisionNotes(e.target.value)}
-            placeholder="Contoh: Penyesuaian harga supplier terbaru"
-            className="min-h-11 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
-          />
+        <div className="space-y-3">
+          {selectedBatchDecision && (
+            <ApprovalPreviewList
+              items={selectedPreviewCandidates}
+              actionKind={selectedBatchDecision}
+              onEditManual={
+                canOpenProductModal
+                  ? (req) => {
+                      setSelectedBatchDecision(null);
+                      openProductEditor(req);
+                    }
+                  : undefined
+              }
+            />
+          )}
+          <div>
+            <label
+              htmlFor={selectedNotesId}
+              className="mb-1 block text-xs font-semibold text-[var(--ink-secondary)]"
+            >
+              Catatan Keputusan (Opsional)
+            </label>
+            <input
+              id={selectedNotesId}
+              type="text"
+              value={selectedDecisionNotes}
+              onChange={(e) => setSelectedDecisionNotes(e.target.value)}
+              placeholder="Contoh: Penyesuaian harga supplier terbaru"
+              className="min-h-11 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
+            />
+          </div>
         </div>
       </ConfirmDialog>
 
