@@ -255,7 +255,7 @@ function createInitialDemoStore(): DemoStore {
       category_id: 'cat-pack',
       satuan: 'Pcs',
       hpp_beli: 0,
-      nilai_satuan_accurate: 0,
+      nilai_satuan_accurate: 245,
       penyesuaian_pasar_rp: 0,
       konversi_satuan: 1,
       accurate_item_id: null,
@@ -1173,6 +1173,31 @@ export async function saveProductDetails(params: {
     });
     if (error) throw new Error(error.message);
   }
+}
+
+export async function fillEmptyHppFromNilaiSatuan(productIds?: string[]): Promise<number> {
+  if (!isSupabaseConfigured || !supabase) {
+    let count = 0;
+    const idSet = productIds && productIds.length > 0 ? new Set(productIds) : null;
+    for (const prod of demoStore.products) {
+      if (!prod.is_active) continue;
+      if ((prod.hpp_beli ?? 0) > 0) continue;
+      if (idSet && !idSet.has(prod.id)) continue;
+      const nilaiSatuan = ceilRupiah(prod.nilai_satuan_accurate ?? 0);
+      if (nilaiSatuan <= 0) continue;
+      prod.hpp_beli = nilaiSatuan;
+      prod.hpp_source = 'ACCURATE_AVG';
+      count += 1;
+    }
+    return count;
+  }
+
+  const { data, error } = await supabase.rpc('fill_empty_hpp_from_nilai_satuan', {
+    p_product_ids: productIds && productIds.length > 0 ? productIds : null,
+  });
+  if (error) throw new Error(error.message);
+  const res = data as { updated_count?: number } | null;
+  return Number(res?.updated_count ?? 0);
 }
 
 export async function upsertMasterProducts(

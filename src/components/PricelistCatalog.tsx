@@ -51,6 +51,8 @@ function formatHppSourceLabel(source?: string | null): string | null {
       return 'Input Manual';
     case 'ACCURATE_API':
       return 'Pembelian Accurate';
+    case 'ACCURATE_AVG':
+      return 'Nilai Satuan Accurate';
     case 'EXCEL_IMPORT':
     case 'ACCURATE_EXCEL':
       return 'Import Excel';

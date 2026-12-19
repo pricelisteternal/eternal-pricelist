@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  CheckCircle2,
   FolderTree,
   Plus,
   RefreshCw,
@@ -12,11 +13,13 @@ import type {
   PricelistProduct,
 } from '../types/pricing';
 import {
+  fillEmptyHppFromNilaiSatuan,
   saveAccurateMapping,
   syncAccurateCategories,
 } from '../services/pricelistService';
-import { formatNumber } from '../utils/pricing';
+import { ceilRupiah, formatNumber, formatUnitCost } from '../utils/pricing';
 import { ProductEditModal } from './ProductEditModal';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface AdminProductsManagerProps {
   payload: PricelistPayload;
@@ -42,6 +45,8 @@ export function AdminProductsManager({
   const [productModalMode, setProductModalMode] = useState<'create' | 'edit' | null>(null);
   const [editingProduct, setEditingProduct] = useState<PricelistProduct | null>(null);
   const [mappingModalOpen, setMappingModalOpen] = useState(false);
+  const [fillConfirmOpen, setFillConfirmOpen] = useState(false);
+  const [selectedFillIds, setSelectedFillIds] = useState<string[]>([]);
 
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
@@ -93,6 +98,27 @@ export function AdminProductsManager({
       missingHpp,
     };
   }, [payload.products]);
+
+  const fillableFromNilaiSatuan = useMemo(
+    () =>
+      payload.products
+        .filter(
+          (p) =>
+            p.is_active &&
+            (p.hpp_beli ?? 0) <= 0 &&
+            ceilRupiah(p.nilai_satuan_accurate ?? 0) > 0
+        )
+        .sort((a, b) => a.nama_produk.localeCompare(b.nama_produk)),
+    [payload.products]
+  );
+
+  const selectedFillSet = useMemo(() => new Set(selectedFillIds), [selectedFillIds]);
+
+  function openFillFromNilaiSatuan() {
+    setModalError(null);
+    setSelectedFillIds(fillableFromNilaiSatuan.map((p) => p.id));
+    setFillConfirmOpen(true);
+  }
 
   const filteredProducts = useMemo(() => {
     const kw = query.trim().toUpperCase().split(/\s+/).filter(Boolean);
@@ -175,6 +201,17 @@ export function AdminProductsManager({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {fillableFromNilaiSatuan.length > 0 && (
+            <button
+              type="button"
+              onClick={openFillFromNilaiSatuan}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-emerald-300 bg-[var(--brand-50)] px-3.5 py-1.5 text-xs font-bold text-[var(--brand-700)] transition hover:bg-emerald-100"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Isi HPP dari Nilai Satuan ({fillableFromNilaiSatuan.length})
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -509,6 +546,108 @@ export function AdminProductsManager({
           </div>
         </div>
       </dialog>
+
+      <ConfirmDialog
+        open={fillConfirmOpen}
+        size="lg"
+        title={`Isi HPP Kosong dari Nilai Satuan (${selectedFillIds.length} Produk)?`}
+        description="Hanya produk aktif dengan HPP Beli Rp 0 dan Nilai Satuan > 0 yang akan diisi. Produk yang sudah punya HPP Beli tidak berubah, dan faktur pembelian baru nanti tetap masuk Approval Harga seperti biasa."
+        confirmLabel={`Ya, Isi HPP (${selectedFillIds.length} Produk)`}
+        tone="primary"
+        busy={busy}
+        onCancel={() => {
+          if (!busy) setFillConfirmOpen(false);
+        }}
+        onConfirm={() => {
+          if (selectedFillIds.length === 0) return;
+          void (async () => {
+            setBusy(true);
+            setModalError(null);
+            try {
+              const count = await fillEmptyHppFromNilaiSatuan(selectedFillIds);
+              setFillConfirmOpen(false);
+              await onSaved(`${count} produk ber-HPP kosong berhasil diisi dari Nilai Satuan Accurate.`);
+            } catch (err) {
+              setModalError(err instanceof Error ? err.message : 'Gagal mengisi HPP dari Nilai Satuan.');
+            } finally {
+              setBusy(false);
+            }
+          })();
+        }}
+      >
+        <div className="space-y-2.5">
+          {modalError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-[var(--danger-50)] p-2.5 text-xs font-semibold text-[var(--danger-600)]"
+            >
+              {modalError}
+            </div>
+          )}
+          <div className="flex items-center justify-between text-xs">
+            <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-[var(--ink-primary)]">
+              <input
+                type="checkbox"
+                checked={
+                  fillableFromNilaiSatuan.length > 0 &&
+                  selectedFillIds.length === fillableFromNilaiSatuan.length
+                }
+                onChange={() => {
+                  if (selectedFillIds.length === fillableFromNilaiSatuan.length) {
+                    setSelectedFillIds([]);
+                  } else {
+                    setSelectedFillIds(fillableFromNilaiSatuan.map((p) => p.id));
+                  }
+                }}
+                className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--brand-700)]"
+              />
+              Pilih Semua ({fillableFromNilaiSatuan.length} Produk)
+            </label>
+            <span className="text-[11px] text-[var(--ink-muted)]">
+              Hapus centang jika ada yang ingin dilewati
+            </span>
+          </div>
+
+          <div className="max-h-64 divide-y divide-[var(--border-subtle)] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)]">
+            {fillableFromNilaiSatuan.map((p) => {
+              const val = ceilRupiah(p.nilai_satuan_accurate ?? 0);
+              const checked = selectedFillSet.has(p.id);
+              return (
+                <label
+                  key={p.id}
+                  className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-white/80"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedFillIds((prev) =>
+                          prev.includes(p.id)
+                            ? prev.filter((id) => id !== p.id)
+                            : [...prev, p.id]
+                        )
+                      }
+                      className="h-4 w-4 shrink-0 rounded border-[var(--border-strong)] accent-[var(--brand-700)]"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate font-bold text-[var(--ink-primary)]">{p.nama_produk}</p>
+                      <p className="font-mono-code text-[11px] text-[var(--ink-muted)]">
+                        {p.kode_barang} • {p.category_name}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="tabular-nums shrink-0 text-right">
+                    <span className="text-[var(--ink-muted)]">Rp 0</span>
+                    <span className="mx-1 text-[var(--ink-muted)]">→</span>
+                    <strong className="text-[var(--brand-700)]">{formatUnitCost(val)}</strong>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      </ConfirmDialog>
     </section>
   );
 }

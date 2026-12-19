@@ -639,4 +639,43 @@ describe('Role-based access control & approval workflow', () => {
     });
     expect(screen.getByRole('button', { name: /Muat Ulang/i })).toBeInTheDocument();
   });
+
+  it('allows ADMINISTRATOR to fill empty HPP from Nilai Satuan with preview popup and sets ACCURATE_AVG label', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const usernameInput = await screen.findByLabelText(/Username atau Email/i);
+    await user.type(usernameInput, 'admin');
+    await user.type(screen.getByLabelText(/^Password$/i), '123456');
+    await user.click(screen.getByRole('button', { name: /^Masuk$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /^Master Pricelist$/i })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Master Produk/i }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { level: 2, name: /Master Produk & HPP Manual/i })
+      ).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Isi HPP dari Nilai Satuan \(1\)/i }));
+    const dialogEl = await screen.findByRole('dialog');
+    expect(within(dialogEl).getByText(/Contoh Standing Pouch 14 x 23/i)).toBeInTheDocument();
+    expect(within(dialogEl).getByText(/Rp 245/i)).toBeInTheDocument();
+
+    await user.click(within(dialogEl).getByRole('button', { name: /Ya, Isi HPP \(1 Produk\)/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/1 produk ber-HPP kosong berhasil diisi dari Nilai Satuan Accurate\./i)
+      ).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Master Pricelist/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/^Nilai Satuan Accurate$/)).toBeInTheDocument();
+    });
+  }, 15000);
 });
