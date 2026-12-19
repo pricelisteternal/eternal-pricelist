@@ -331,7 +331,7 @@ function createInitialDemoStore(): DemoStore {
       category_name: 'CUP',
       source: 'EXCEL_IMPORT',
       invoice_no: 'FP-2026-1201',
-      invoice_date: '2026-12-05',
+      invoice_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' }),
       supplier_name: 'PT Supplier Contoh',
       hpp_lama: 290,
       hpp_baru: 305,
@@ -816,11 +816,38 @@ export async function decideHppChangeRequest(
   if (error) throw new Error(error.message);
 }
 
-export async function approveAllHighestHppRequests(): Promise<number> {
+function getEffectiveRequestDate(req: HppChangeRequest): string {
+  if (req.invoice_date && req.invoice_date.trim().length >= 10) {
+    return req.invoice_date.trim().slice(0, 10);
+  }
+  const parsed = new Date(req.created_at);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+  }
+  return String(req.created_at).slice(0, 10);
+}
+
+function isRequestInDateScope(
+  req: HppChangeRequest,
+  scope?: { dateFrom?: string; dateTo?: string }
+): boolean {
+  const from = scope?.dateFrom?.trim() || '';
+  const to = scope?.dateTo?.trim() || '';
+  if (!from && !to) return true;
+  const eff = getEffectiveRequestDate(req);
+  if (from && eff < from) return false;
+  if (to && eff > to) return false;
+  return true;
+}
+
+export async function approveAllHighestHppRequests(scope?: {
+  dateFrom?: string;
+  dateTo?: string;
+}): Promise<number> {
   if (!isSupabaseConfigured || !supabase) {
     const pendingByProd = new Map<string, HppChangeRequest[]>();
     for (const r of demoStore.requests) {
-      if (r.status !== 'PENDING') continue;
+      if (r.status !== 'PENDING' || !isRequestInDateScope(r, scope)) continue;
       const list = pendingByProd.get(r.product_id) ?? [];
       list.push(r);
       pendingByProd.set(r.product_id, list);
@@ -853,17 +880,23 @@ export async function approveAllHighestHppRequests(): Promise<number> {
     return count;
   }
 
-  const { data, error } = await supabase.rpc('approve_all_highest_hpp');
+  const { data, error } = await supabase.rpc('approve_all_highest_hpp', {
+    p_date_from: scope?.dateFrom?.trim() || null,
+    p_date_to: scope?.dateTo?.trim() || null,
+  });
   if (error) throw new Error(error.message);
   return Number((data as { approved_products?: number } | null)?.approved_products ?? 0);
 }
 
-export async function rejectAllLowerHppRequests(): Promise<number> {
+export async function rejectAllLowerHppRequests(scope?: {
+  dateFrom?: string;
+  dateTo?: string;
+}): Promise<number> {
   if (!isSupabaseConfigured || !supabase) {
     let count = 0;
     const nowIso = new Date().toISOString();
     for (const r of demoStore.requests) {
-      if (r.status !== 'PENDING') continue;
+      if (r.status !== 'PENDING' || !isRequestInDateScope(r, scope)) continue;
       const prod = demoStore.products.find((p) => p.id === r.product_id);
       const currentHpp = prod ? Number(prod.hpp_beli) : r.hpp_lama;
       if (r.hpp_baru <= currentHpp) {
@@ -876,16 +909,22 @@ export async function rejectAllLowerHppRequests(): Promise<number> {
     return count;
   }
 
-  const { data, error } = await supabase.rpc('reject_all_lower_hpp');
+  const { data, error } = await supabase.rpc('reject_all_lower_hpp', {
+    p_date_from: scope?.dateFrom?.trim() || null,
+    p_date_to: scope?.dateTo?.trim() || null,
+  });
   if (error) throw new Error(error.message);
   return Number((data as { rejected_count?: number } | null)?.rejected_count ?? 0);
 }
 
-export async function approveAllLowerHppRequests(): Promise<number> {
+export async function approveAllLowerHppRequests(scope?: {
+  dateFrom?: string;
+  dateTo?: string;
+}): Promise<number> {
   if (!isSupabaseConfigured || !supabase) {
     const pendingByProd = new Map<string, HppChangeRequest[]>();
     for (const r of demoStore.requests) {
-      if (r.status !== 'PENDING') continue;
+      if (r.status !== 'PENDING' || !isRequestInDateScope(r, scope)) continue;
       const list = pendingByProd.get(r.product_id) ?? [];
       list.push(r);
       pendingByProd.set(r.product_id, list);
@@ -918,7 +957,10 @@ export async function approveAllLowerHppRequests(): Promise<number> {
     return count;
   }
 
-  const { data, error } = await supabase.rpc('approve_all_lower_hpp');
+  const { data, error } = await supabase.rpc('approve_all_lower_hpp', {
+    p_date_from: scope?.dateFrom?.trim() || null,
+    p_date_to: scope?.dateTo?.trim() || null,
+  });
   if (error) throw new Error(error.message);
   return Number((data as { approved_products?: number } | null)?.approved_products ?? 0);
 }

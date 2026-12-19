@@ -20,6 +20,37 @@ function isUnitAnomalyNote(notes: string | null | undefined): boolean {
   return Boolean(notes && notes.includes('[CEK SATUAN'));
 }
 
+function getJakartaTodayIso(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+}
+
+function shiftIsoDays(isoDate: string, deltaDays: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+function getRequestEffDate(r: HppChangeRequest): string {
+  if (r.invoice_date && r.invoice_date.trim().length >= 10) {
+    return r.invoice_date.trim().slice(0, 10);
+  }
+  const parsed = new Date(r.created_at);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+  }
+  return String(r.created_at).slice(0, 10);
+}
+
+function formatShortDateLabel(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  });
+}
+
 interface AdminApprovalQueueProps {
   requests: HppChangeRequest[];
   loading: boolean;
@@ -33,10 +64,13 @@ export function AdminApprovalQueue({
   onRefresh,
   onDecided,
 }: AdminApprovalQueueProps) {
+  const todayIso = useMemo(() => getJakartaTodayIso(), []);
+  const sevenDaysAgoIso = useMemo(() => shiftIsoDays(todayIso, -6), [todayIso]);
+
   const [statusFilter, setStatusFilter] = useState<'ALL' | HppRequestStatus>('PENDING');
   const [deltaFilter, setDeltaFilter] = useState<'ALL' | 'UP' | 'DOWN' | 'NEW'>('ALL');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [dateFrom, setDateFrom] = useState(() => shiftIsoDays(getJakartaTodayIso(), -6));
+  const [dateTo, setDateTo] = useState(() => getJakartaTodayIso());
   const [searchQuery, setSearchQuery] = useState('');
   const [onlyAnomaly, setOnlyAnomaly] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
@@ -59,6 +93,57 @@ export function AdminApprovalQueue({
   const tableCaptionId = useId();
 
   const {
+    dateChips,
+    todayPendingCount,
+    last7PendingCount,
+    dateScopeLabel,
+    dateScopedRequests,
+  } = useMemo(() => {
+    const byDay = new Map<string, number>();
+    let todayCnt = 0;
+    let last7Cnt = 0;
+
+    for (const r of requests) {
+      if (r.status !== 'PENDING') continue;
+      const eff = getRequestEffDate(r);
+      byDay.set(eff, (byDay.get(eff) ?? 0) + 1);
+      if (eff === todayIso) todayCnt += 1;
+      if (eff >= sevenDaysAgoIso && eff <= todayIso) last7Cnt += 1;
+    }
+
+    const chips = Array.from(byDay.entries())
+      .filter(([d]) => d !== todayIso)
+      .sort(([a], [b]) => b.localeCompare(a))
+      .slice(0, 7)
+      .map(([iso, count]) => ({ iso, count, label: formatShortDateLabel(iso) }));
+
+    const scoped = requests.filter((r) => {
+      if (!dateFrom && !dateTo) return true;
+      const eff = getRequestEffDate(r);
+      if (dateFrom && eff < dateFrom) return false;
+      if (dateTo && eff > dateTo) return false;
+      return true;
+    });
+
+    let label = 'Semua Tanggal';
+    if (dateFrom === sevenDaysAgoIso && dateTo === todayIso) {
+      label = `7 Hari Terakhir (${formatShortDateLabel(sevenDaysAgoIso)}–${formatShortDateLabel(todayIso)})`;
+    } else if (dateFrom && dateFrom === dateTo) {
+      label = dateFrom === todayIso ? `Hari Ini (${formatShortDateLabel(todayIso)})` : formatShortDateLabel(dateFrom);
+    } else if (dateFrom || dateTo) {
+      label = `${dateFrom ? formatShortDateLabel(dateFrom) : 'Awal'}–${dateTo ? formatShortDateLabel(dateTo) : 'Hari Ini'}`;
+    }
+
+    return {
+      dateChips: chips,
+      todayPendingCount: todayCnt,
+      last7PendingCount: last7Cnt,
+      dateScopeLabel: label,
+      dateScopedRequests: scoped,
+    };
+  }, [requests, dateFrom, dateTo, todayIso, sevenDaysAgoIso]);
+
+  const {
     highestRisingIdByProduct,
     risingProductCount,
     lowerOnlyProductCount,
@@ -70,7 +155,7 @@ export function AdminApprovalQueue({
     const pendingSet = new Set<string>();
     let lowerCount = 0;
 
-    for (const r of requests) {
+    for (const r of dateScopedRequests) {
       if (r.status === 'PENDING') {
         pendingSet.add(r.id);
         if (!isUnitAnomalyNote(r.notes)) {
@@ -79,7 +164,7 @@ export function AdminApprovalQueue({
       }
     }
 
-    for (const r of requests) {
+    for (const r of dateScopedRequests) {
       if (r.status !== 'PENDING') continue;
       if (r.hpp_baru <= r.hpp_lama) {
         lowerCount += 1;
@@ -112,20 +197,15 @@ export function AdminApprovalQueue({
       lowerPendingCount: lowerCount,
       pendingIdsSet: pendingSet,
     };
-  }, [requests]);
+  }, [dateScopedRequests]);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = requests.filter((r) => {
+    const list = dateScopedRequests.filter((r) => {
       if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
       if (onlyAnomaly && !isUnitAnomalyNote(r.notes)) return false;
       if (deltaFilter !== 'ALL' && classifyHppChange(r.hpp_lama, r.hpp_baru) !== deltaFilter) {
         return false;
-      }
-      if (dateFrom || dateTo) {
-        const effDate = (r.invoice_date || r.created_at).slice(0, 10);
-        if (dateFrom && effDate < dateFrom) return false;
-        if (dateTo && effDate > dateTo) return false;
       }
       if (q) {
         const hay = `${r.kode_barang ?? ''} ${r.nama_produk ?? ''} ${r.category_name ?? ''} ${r.invoice_no ?? ''} ${r.supplier_name ?? ''} ${r.notes ?? ''}`.toLowerCase();
@@ -135,6 +215,8 @@ export function AdminApprovalQueue({
     });
     if (statusFilter === 'PENDING') {
       list.sort((a, b) => {
+        const dateCmp = getRequestEffDate(b).localeCompare(getRequestEffDate(a));
+        if (dateCmp !== 0) return dateCmp;
         const nameCmp = (a.nama_produk ?? a.product_id).localeCompare(
           b.nama_produk ?? b.product_id
         );
@@ -143,7 +225,7 @@ export function AdminApprovalQueue({
       });
     }
     return list;
-  }, [requests, statusFilter, onlyAnomaly, deltaFilter, dateFrom, dateTo, searchQuery]);
+  }, [dateScopedRequests, statusFilter, onlyAnomaly, deltaFilter, searchQuery]);
 
   const recapSummary = useMemo(() => summarizeHppRequests(filtered), [filtered]);
 
@@ -437,7 +519,7 @@ export function AdminApprovalQueue({
         </div>
       </div>
 
-      {/* Filter Status, Tipe Selisih & Periode Tanggal */}
+      {/* Filter Status, Tipe Selisih & Pencarian */}
       <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter status approval">
           {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as const).map((st) => (
@@ -506,18 +588,6 @@ export function AdminApprovalQueue({
               onChange={(e) => setDateTo(e.target.value)}
               className="min-h-9 rounded-full border border-[var(--border-subtle)] bg-white px-2.5 text-xs text-[var(--ink-primary)]"
             />
-            {(dateFrom || dateTo) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setDateFrom('');
-                  setDateTo('');
-                }}
-                className="text-[11px] font-semibold text-[var(--brand-700)] hover:underline"
-              >
-                Reset
-              </button>
-            )}
           </div>
 
           <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
@@ -535,6 +605,86 @@ export function AdminApprovalQueue({
             />
           </div>
         </div>
+      </div>
+
+      {/* Filter Cepat Tanggal: 7 Hari Terakhir, Hari Ini, Per Hari & Semua Tanggal */}
+      <div
+        className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-white px-3.5 py-2.5"
+        role="group"
+        aria-label="Filter tanggal faktur per hari dan 7 hari terakhir"
+      >
+        <span className="mr-1 text-[11px] font-bold text-[var(--ink-muted)]">
+          Periode Tampil &amp; ACC:
+        </span>
+        <button
+          type="button"
+          aria-pressed={dateFrom === sevenDaysAgoIso && dateTo === todayIso}
+          onClick={() => {
+            setDateFrom(sevenDaysAgoIso);
+            setDateTo(todayIso);
+          }}
+          className={`min-h-7 rounded-full px-3 py-1 text-xs font-semibold transition ${
+            dateFrom === sevenDaysAgoIso && dateTo === todayIso
+              ? 'bg-[var(--brand-700)] text-white'
+              : 'border border-[var(--border-subtle)] bg-[var(--bg-page)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+          }`}
+        >
+          7 Hari Terakhir ({last7PendingCount})
+        </button>
+
+        <button
+          type="button"
+          aria-pressed={dateFrom === todayIso && dateTo === todayIso}
+          onClick={() => {
+            setDateFrom(todayIso);
+            setDateTo(todayIso);
+          }}
+          className={`min-h-7 rounded-full px-3 py-1 text-xs font-semibold transition ${
+            dateFrom === todayIso && dateTo === todayIso
+              ? 'bg-[var(--brand-700)] text-white'
+              : 'border border-[var(--border-subtle)] bg-[var(--bg-page)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+          }`}
+        >
+          Hari Ini • {formatShortDateLabel(todayIso)} ({todayPendingCount})
+        </button>
+
+        {dateChips.map((chip) => {
+          const active = dateFrom === chip.iso && dateTo === chip.iso;
+          return (
+            <button
+              key={chip.iso}
+              type="button"
+              aria-pressed={active}
+              onClick={() => {
+                setDateFrom(chip.iso);
+                setDateTo(chip.iso);
+              }}
+              className={`min-h-7 rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                active
+                  ? 'bg-[var(--ink-primary)] text-white font-semibold'
+                  : 'border border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+              }`}
+            >
+              {chip.label} ({chip.count})
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          aria-pressed={dateFrom === '' && dateTo === ''}
+          onClick={() => {
+            setDateFrom('');
+            setDateTo('');
+          }}
+          className={`min-h-7 rounded-full px-3 py-1 text-xs font-medium transition ${
+            dateFrom === '' && dateTo === ''
+              ? 'bg-[var(--ink-primary)] text-white font-semibold'
+              : 'border border-[var(--border-subtle)] bg-white text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)]'
+          }`}
+        >
+          Semua Tanggal ({pendingCount})
+        </button>
       </div>
 
       {selectableFilteredIds.length > 0 && (
@@ -861,7 +1011,7 @@ export function AdminApprovalQueue({
       <ConfirmDialog
         open={confirmBatchOpen}
         title={`ACC HPP Tertinggi (${risingProductCount} Produk)?`}
-        description="Hanya produk yang memiliki HPP Baru lebih tinggi dari HPP Lama sekaligus lebih tinggi dari Nilai Satuan Accurate yang akan disetujui (mengambil nilai tertinggi). Baris di bawah/sama dengan Nilai Satuan ditahan otomatis."
+        description={`Berlaku untuk periode ${dateScopeLabel}. Hanya produk yang memiliki HPP Baru lebih tinggi dari HPP Lama sekaligus lebih tinggi dari Nilai Satuan Accurate yang akan disetujui (mengambil nilai tertinggi). Baris di bawah/sama dengan Nilai Satuan atau di luar periode ini tidak disentuh.`}
         confirmLabel="Ya, ACC Semua Tertinggi"
         tone="primary"
         busy={busy}
@@ -871,9 +1021,11 @@ export function AdminApprovalQueue({
             setBusy(true);
             setErrorMsg(null);
             try {
-              const count = await approveAllHighestHppRequests();
+              const count = await approveAllHighestHppRequests({ dateFrom, dateTo });
               setConfirmBatchOpen(false);
-              await onDecided(`${count} produk disetujui memakai HPP tertinggi di atas HPP lama.`);
+              await onDecided(
+                `${count} produk disetujui memakai HPP tertinggi (${dateScopeLabel}).`
+              );
             } catch (err) {
               setErrorMsg(err instanceof Error ? err.message : 'Gagal menyetujui batch HPP.');
             } finally {
@@ -886,7 +1038,7 @@ export function AdminApprovalQueue({
       <ConfirmDialog
         open={confirmRejectLowerOpen}
         title={`Tolak ${lowerPendingCount} Pengajuan di Bawah HPP Lama?`}
-        description="Seluruh pengajuan dengan HPP Baru lebih rendah atau sama dengan HPP Lama saat ini akan ditolak otomatis. Harga jual & HPP aktif tidak akan berubah."
+        description={`Berlaku untuk periode ${dateScopeLabel}. Seluruh pengajuan dalam periode tersebut dengan HPP Baru lebih rendah atau sama dengan HPP Lama akan ditolak otomatis tanpa mengubah harga jual aktif.`}
         confirmLabel="Ya, Tolak yang Lebih Rendah"
         tone="danger"
         busy={busy}
@@ -896,9 +1048,9 @@ export function AdminApprovalQueue({
             setBusy(true);
             setErrorMsg(null);
             try {
-              const count = await rejectAllLowerHppRequests();
+              const count = await rejectAllLowerHppRequests({ dateFrom, dateTo });
               setConfirmRejectLowerOpen(false);
-              await onDecided(`${count} pengajuan di bawah HPP Lama ditolak.`);
+              await onDecided(`${count} pengajuan di bawah HPP Lama ditolak (${dateScopeLabel}).`);
             } catch (err) {
               setErrorMsg(err instanceof Error ? err.message : 'Gagal menolak batch HPP rendah.');
             } finally {
@@ -911,7 +1063,7 @@ export function AdminApprovalQueue({
       <ConfirmDialog
         open={confirmApproveLowerOpen}
         title={`ACC di Bawah HPP Lama (${lowerOnlyProductCount} Produk)?`}
-        description="Seluruh produk dengan nilai tertinggi di bawah/sama dengan HPP Lama namun tetap lebih tinggi dari Nilai Satuan Accurate akan disetujui (HPP produk turun mengikuti faktur tertinggi yang aman > Nilai Satuan). Baris yang ≤ Nilai Satuan atau [CEK SATUAN] ditahan otomatis."
+        description={`Berlaku untuk periode ${dateScopeLabel}. Seluruh produk dengan nilai tertinggi di bawah/sama dengan HPP Lama namun tetap lebih tinggi dari Nilai Satuan Accurate akan disetujui (HPP produk turun mengikuti faktur tertinggi yang aman > Nilai Satuan). Baris yang ≤ Nilai Satuan atau [CEK SATUAN] ditahan otomatis.`}
         confirmLabel="Ya, ACC di Bawah HPP Lama"
         tone="primary"
         busy={busy}
@@ -921,9 +1073,9 @@ export function AdminApprovalQueue({
             setBusy(true);
             setErrorMsg(null);
             try {
-              const count = await approveAllLowerHppRequests();
+              const count = await approveAllLowerHppRequests({ dateFrom, dateTo });
               setConfirmApproveLowerOpen(false);
-              await onDecided(`${count} produk di bawah HPP lama disetujui.`);
+              await onDecided(`${count} produk di bawah HPP Lama disetujui (${dateScopeLabel}).`);
             } catch (err) {
               setErrorMsg(err instanceof Error ? err.message : 'Gagal menyetujui batch HPP rendah.');
             } finally {

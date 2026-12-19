@@ -372,8 +372,36 @@ describe('Role-based access control & approval workflow', () => {
     }
   }, 15000);
 
-  it('Pola 2B: enforces Nilai Satuan guard, ACC di Bawah HPP Lama, and checkbox selection', async () => {
+  it('Pola 2B: enforces Nilai Satuan guard, ACC di Bawah HPP Lama, checkbox selection, and Per-Hari / 7-Day date scoping', async () => {
+    const jakartaDate = (offsetDays: number) => {
+      const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+      const [y, m, d] = todayIso.split('-').map(Number);
+      return new Date(Date.UTC(y, m - 1, d + offsetDays)).toISOString().slice(0, 10);
+    };
+    const todayIso = jakartaDate(0);
+    const yesterdayIso = jakartaDate(-1);
+    const twoDaysAgoIso = jakartaDate(-2);
+    const oldMonthIso = jakartaDate(-21);
+
     const sampleRequests: HppChangeRequest[] = [
+      {
+        id: 'req-old-nov',
+        product_id: 'prod-4',
+        kode_barang: '100999',
+        nama_produk: '16 oz Lama Bulan Lalu',
+        category_name: 'CUP',
+        source: 'ACCURATE_API',
+        invoice_no: 'PI.2026.11.00100',
+        invoice_date: oldMonthIso,
+        supplier_name: 'PT. Cipta Nur Abadi',
+        hpp_lama: 411,
+        hpp_baru: 423,
+        nilai_satuan_accurate: 412,
+        status: 'PENDING',
+        notes: 'Faktur 7000 PCS @ Rp 423/PCS',
+        created_at: `${oldMonthIso}T05:00:00Z`,
+        reviewed_at: null,
+      },
       {
         id: 'req-below-nilai-satuan',
         product_id: 'prod-1',
@@ -382,14 +410,14 @@ describe('Role-based access control & approval workflow', () => {
         category_name: 'CUP',
         source: 'ACCURATE_API',
         invoice_no: 'PI.2026.12.00080',
-        invoice_date: '2026-12-18',
+        invoice_date: yesterdayIso,
         supplier_name: 'PT. Cipta Nur Abadi',
         hpp_lama: 400,
         hpp_baru: 375,
         nilai_satuan_accurate: 379,
         status: 'PENDING',
         notes: 'Faktur 2000 PCS @ Rp 375/PCS',
-        created_at: '2026-12-18T05:00:00Z',
+        created_at: `${yesterdayIso}T05:00:00Z`,
         reviewed_at: null,
       },
       {
@@ -400,14 +428,14 @@ describe('Role-based access control & approval workflow', () => {
         category_name: 'CUP',
         source: 'ACCURATE_API',
         invoice_no: 'PI.2026.12.00860',
-        invoice_date: '2026-12-19',
+        invoice_date: todayIso,
         supplier_name: 'Horeca Sukses Mandiri',
         hpp_lama: 400,
         hpp_baru: 385,
         nilai_satuan_accurate: 379,
         status: 'PENDING',
         notes: 'Faktur 5000 PCS @ Rp 385/PCS',
-        created_at: '2026-12-19T05:00:00Z',
+        created_at: `${todayIso}T05:00:00Z`,
         reviewed_at: null,
       },
       {
@@ -418,14 +446,14 @@ describe('Role-based access control & approval workflow', () => {
         category_name: 'CUP',
         source: 'ACCURATE_API',
         invoice_no: 'PI.2026.12.00079',
-        invoice_date: '2026-12-17',
+        invoice_date: twoDaysAgoIso,
         supplier_name: 'PT. Cipta Nur Abadi',
         hpp_lama: 407,
         hpp_baru: 409,
         nilai_satuan_accurate: 390,
         status: 'PENDING',
         notes: 'Faktur 1000 PCS @ Rp 409/PCS',
-        created_at: '2026-12-17T05:00:00Z',
+        created_at: `${twoDaysAgoIso}T05:00:00Z`,
         reviewed_at: null,
       },
       {
@@ -436,14 +464,14 @@ describe('Role-based access control & approval workflow', () => {
         category_name: 'CUP',
         source: 'ACCURATE_API',
         invoice_no: 'PI.2026.12.00080',
-        invoice_date: '2026-12-18',
+        invoice_date: yesterdayIso,
         supplier_name: 'PT. Cipta Nur Abadi',
         hpp_lama: 407,
         hpp_baru: 411,
         nilai_satuan_accurate: 390,
         status: 'PENDING',
         notes: 'Faktur 3000 PCS @ Rp 410,88 → bulat Rp 411/PCS',
-        created_at: '2026-12-18T05:00:00Z',
+        created_at: `${yesterdayIso}T05:00:00Z`,
         reviewed_at: null,
       },
     ];
@@ -458,8 +486,9 @@ describe('Role-based access control & approval workflow', () => {
       />
     );
 
-    // 1 produk naik (> HPP Lama & > Nilai Satuan), 1 produk aman di bawah HPP Lama (> Nilai Satuan),
-    // sedangkan prod-1 (375 <= Nilai Satuan 379) ditahan dari kedua tombol ACC massal
+    // Default = 7 Hari Terakhir (4 baris, TIDAK menyertakan faktur 21 hari lalu)
+    expect(screen.queryByText(/16 oz Lama Bulan Lalu/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /7 Hari Terakhir \(4\)/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /ACC Semua Tertinggi \(1 Produk\)/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /ACC di Bawah HPP Lama \(1 Produk\)/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Tolak di Bawah HPP Lama \(2\)/i })).toBeInTheDocument();
@@ -478,5 +507,17 @@ describe('Role-based access control & approval workflow', () => {
     // Klik Pilih Semua yang Tampil (4) -> terpilih 4 baris
     await user.click(screen.getByLabelText(/Pilih Semua yang Tampil \(4\)/i));
     expect(screen.getByRole('button', { name: /ACC Terpilih \(4\)/i })).toBeInTheDocument();
+
+    // Filter Per-Hari: klik Hari Ini -> hanya tampil baris hari ini (12 oz Datar 7 gr Starindo)
+    await user.click(screen.getByRole('button', { name: /Hari Ini/i }));
+    expect(screen.getByText(/12 oz Datar 7 gr Starindo/i)).toBeInTheDocument();
+    expect(screen.queryByText(/12 oz Oval 8 gr SA/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /ACC Semua Tertinggi/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ACC di Bawah HPP Lama \(1 Produk\)/i })).toBeInTheDocument();
+
+    // Klik Semua Tanggal -> faktur lama ikut tampil dan ACC Semua Tertinggi menjadi 2 Produk
+    await user.click(screen.getByRole('button', { name: /Semua Tanggal \(5\)/i }));
+    expect(screen.getByText(/16 oz Lama Bulan Lalu/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ACC Semua Tertinggi \(2 Produk\)/i })).toBeInTheDocument();
   });
 });
