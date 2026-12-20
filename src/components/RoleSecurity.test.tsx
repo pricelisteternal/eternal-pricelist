@@ -105,7 +105,7 @@ describe('Role-based access control & approval workflow', () => {
       expect(screen.getByRole('heading', { name: /^Master Pricelist$/i })).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/HPP Beli/i)).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /HPP Beli/i })).toBeInTheDocument();
     expect(screen.getAllByText('HPP Belum Diisi').length).toBeGreaterThanOrEqual(2);
 
     await user.click(screen.getByRole('button', { name: /Approval Harga/i }));
@@ -205,7 +205,7 @@ describe('Role-based access control & approval workflow', () => {
       expect(screen.getByRole('heading', { name: /Kepala Penjualan — Pricelist & HPP/i })).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/HPP Beli/i)).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /HPP Beli/i })).toBeInTheDocument();
     expect(screen.getByText(/HPP Efektif/i)).toBeInTheDocument();
     expect(screen.getAllByText(/CRM:/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/SLS:/i).length).toBeGreaterThan(0);
@@ -213,6 +213,7 @@ describe('Role-based access control & approval workflow', () => {
     expect(screen.getByRole('button', { name: /Approval Harga/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Setting Margin & %/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Import \/ Sync Accurate/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Rekap HPP Beli/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Kelola Tim & Cabang/i })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Setting Margin & %/i }));
@@ -677,5 +678,45 @@ describe('Role-based access control & approval workflow', () => {
     await waitFor(() => {
       expect(screen.getByText(/^Nilai Satuan Accurate$/)).toBeInTheDocument();
     });
+  }, 15000);
+
+  it('allows ADMINISTRATOR to open Rekap HPP Beli showing Kode, Nama, pure HPP Beli (no HPP Efektif) and Excel export', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const usernameInput = await screen.findByLabelText(/Username atau Email/i);
+    await user.type(usernameInput, 'admin');
+    await user.type(screen.getByLabelText(/^Password$/i), '123456');
+    await user.click(screen.getByRole('button', { name: /^Masuk$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /^Master Pricelist$/i })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Rekap HPP Beli/i }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { level: 2, name: /Rekap HPP Beli Pricelist/i })
+      ).toBeInTheDocument();
+    });
+
+    // Pastikan kolom tabel fokus ke Kode Barang, Nama Barang, HPP Beli (bukan kolom HPP Efektif)
+    expect(screen.queryByRole('columnheader', { name: /HPP Efektif/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /Kode Barang/i })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /Nama Barang/i })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /HPP Beli/i })).toBeInTheDocument();
+
+    // Contoh Cup 10 oz Oval punya HPP Beli = Rp 290 (bukan HPP Efektif Rp 330)
+    expect(screen.getByText(/Contoh Cup 10 oz Oval/i)).toBeInTheDocument();
+    expect(screen.getByText(/^Rp 290$/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Rp 330/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Contoh Standing Pouch 14 x 23/i)).not.toBeInTheDocument();
+
+    // Toggle Semua Aktif memunculkan barang ber-HPP 0 juga
+    await user.click(screen.getByRole('button', { name: /Semua Aktif/i }));
+    expect(screen.getByText(/Contoh Standing Pouch 14 x 23/i)).toBeInTheDocument();
+
+    // Tombol Unduh Excel siap dipakai
+    expect(screen.getByRole('button', { name: /Unduh Excel \(5 Produk\)/i })).toBeEnabled();
   }, 15000);
 });

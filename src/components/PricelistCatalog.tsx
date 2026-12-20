@@ -4,6 +4,7 @@ import type { PricelistPayload, PricelistProduct } from '../types/pricing';
 import { fallbackPermissionsForRole } from '../services/pricelistService';
 import {
   ceilRupiah,
+  formatHppSourceLabel,
   formatNumber,
   formatRupiah,
   formatWhatsAppQuote,
@@ -42,25 +43,6 @@ function useIsMobile(): boolean {
   }, []);
 
   return isMobile;
-}
-
-function formatHppSourceLabel(source?: string | null): string | null {
-  if (!source) return null;
-  switch (source) {
-    case 'MANUAL':
-      return 'Input Manual';
-    case 'ACCURATE_API':
-      return 'Pembelian Accurate';
-    case 'ACCURATE_AVG':
-      return 'Nilai Satuan Accurate';
-    case 'EXCEL_IMPORT':
-    case 'ACCURATE_EXCEL':
-      return 'Import Excel';
-    case 'ACCURATE':
-      return 'Accurate';
-    default:
-      return source;
-  }
 }
 
 function getLowestSellPrice(

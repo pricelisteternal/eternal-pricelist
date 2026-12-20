@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 
 import {
   CheckSquare,
   Download,
+  FileSpreadsheet,
   LogOut,
   Menu,
   Package,
@@ -54,8 +55,11 @@ const AdminMarginSettings = lazy(() =>
 const AdminTeamManager = lazy(() =>
   import('./components/AdminTeamManager').then((m) => ({ default: m.AdminTeamManager }))
 );
+const AdminHppBeliRecap = lazy(() =>
+  import('./components/AdminHppBeliRecap').then((m) => ({ default: m.AdminHppBeliRecap }))
+);
 
-type AdminTab = 'catalog' | 'products' | 'approval' | 'hpp' | 'margin' | 'team';
+type AdminTab = 'catalog' | 'products' | 'approval' | 'hpp_recap' | 'hpp' | 'margin' | 'team';
 
 interface DeferredInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -443,7 +447,10 @@ export function App() {
     });
   }
   if (isFullAdmin) {
-    navItems.push({ id: 'hpp', label: 'Import / Sync Accurate', icon: Upload });
+    navItems.push(
+      { id: 'hpp_recap', label: 'Rekap HPP Beli', icon: FileSpreadsheet },
+      { id: 'hpp', label: 'Import / Sync Accurate', icon: Upload }
+    );
   }
   if (canManageMargins) {
     navItems.push({ id: 'margin', label: 'Setting Margin & %', icon: Sliders });
@@ -872,6 +879,10 @@ export function App() {
                         await loadWorkspaceData(profile);
                       }}
                     />
+                  )}
+
+                  {activeTab === 'hpp_recap' && isFullAdmin && (
+                    <AdminHppBeliRecap payload={payload} />
                   )}
 
                   {activeTab === 'hpp' && isFullAdmin && (

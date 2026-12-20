@@ -356,3 +356,25 @@ export function summarizeHppRequests(
     maxTurunRp,
   };
 }
+
+/**
+ * Memetakan kode sumber HPP database ke label yang ramah dibaca pengguna.
+ */
+export function formatHppSourceLabel(source?: string | null): string | null {
+  if (!source) return null;
+  switch (source) {
+    case 'MANUAL':
+      return 'Input Manual';
+    case 'ACCURATE_API':
+      return 'Pembelian Accurate';
+    case 'ACCURATE_AVG':
+      return 'Nilai Satuan Accurate';
+    case 'EXCEL_IMPORT':
+    case 'ACCURATE_EXCEL':
+      return 'Import Excel';
+    case 'ACCURATE':
+      return 'Accurate';
+    default:
+      return source;
+  }
+}
