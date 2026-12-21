@@ -20,8 +20,8 @@
   --danger-50: #fff2f3;
   --warn-700: #9a5b00;
   --warn-50: #fff9eb;
-  --font-display: 'Comic Sans MS', 'Chalkboard SE', 'Comic Neue', -apple-system, BlinkMacSystemFont,
-    sans-serif;
+  --font-display: Arial, 'Helvetica Neue', Helvetica, sans-serif;
+  --font-sans: Arial, 'Helvetica Neue', Helvetica, sans-serif;
 }
 
 * {
@@ -46,7 +46,8 @@ body {
 }
 
 .font-mono-code {
-  font-family: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Accessible focus ring across all interactive elements */
@@ -278,12 +279,13 @@ dialog.drawer-dialog:modal {
   }
 }
 
-/* Prevent iOS auto-zoom and keep Comic Sans MS consistent on form controls */
+/* Prevent iOS auto-zoom and keep Arial consistent across dialogs & form controls */
+dialog,
 input:not([type="checkbox"]):not([type="radio"]),
 select,
 textarea,
 button {
-  font-family: inherit;
+  font-family: var(--font-display);
 }
 
 input:not([type="checkbox"]):not([type="radio"]),
