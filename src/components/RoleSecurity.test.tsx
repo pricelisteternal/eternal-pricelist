@@ -739,10 +739,14 @@ describe('Role-based access control & approval workflow', () => {
       expect(screen.getByRole('heading', { name: /^Master Pricelist$/i })).toBeInTheDocument();
     });
 
-    // Ubah Jasa Screen di Setting Margin & % (sejajar % Sales & % CRM)
+    // Ubah Jasa Screen di Setting Margin & % (sejajar % Sales & % CRM) — terformat penanda titik
     await user.click(screen.getByRole('button', { name: /Setting Margin & %/i }));
     const screenInput = (await screen.findByLabelText(/Jasa Screen < 1\.000 Pcs/i)) as HTMLInputElement;
-    expect(screenInput.value).toBe('60000');
+    expect(screenInput.value).toBe('60.000');
+    const margin50Input = screen.getByLabelText(/Margin CUP 50 Pcs/i) as HTMLInputElement;
+    await user.clear(margin50Input);
+    await user.type(margin50Input, '1500');
+    expect(margin50Input.value).toBe('1.500');
 
     // Kembali ke Master Pricelist & simulasi 50 Pcs (< 1.000)
     await user.click(screen.getByRole('button', { name: /Master Pricelist/i }));

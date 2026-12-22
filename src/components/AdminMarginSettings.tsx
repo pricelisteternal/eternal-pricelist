@@ -9,6 +9,49 @@ interface AdminMarginSettingsProps {
   onSaved: (message: string) => Promise<void>;
 }
 
+function formatThousandsInput(raw: string): string {
+  if (raw === '' || raw === '-') return raw;
+  const isNeg = raw.startsWith('-');
+  const clean = (isNeg ? raw.slice(1) : raw).replace(/[^0-9]/g, '');
+  if (clean === '') return isNeg ? '-' : '';
+  return `${isNeg ? '-' : ''}${Number(clean).toLocaleString('id-ID')}`;
+}
+
+function parseFormattedNumberInput(
+  e: React.ChangeEvent<HTMLInputElement>,
+  allowNegative = false
+): string {
+  const el = e.currentTarget;
+  const rawValue = el.value;
+  const selectionEnd = el.selectionStart ?? rawValue.length;
+  const digitsBeforeCursor = rawValue.slice(0, selectionEnd).replace(/[^0-9]/g, '').length;
+  const hasNeg = allowNegative && rawValue.trim().startsWith('-');
+  const digits = rawValue.replace(/[^0-9]/g, '').slice(0, 10);
+  const nextRaw = digits === '' ? (hasNeg ? '-' : '') : `${hasNeg ? '-' : ''}${String(Number(digits))}`;
+  const nextFormatted = formatThousandsInput(nextRaw);
+
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      if (document.activeElement !== el) return;
+      let seenDigits = 0;
+      let pos = nextFormatted.length;
+      for (let i = 0; i < nextFormatted.length; i += 1) {
+        if (seenDigits === digitsBeforeCursor) {
+          pos = i;
+          break;
+        }
+        if (/[0-9]/.test(nextFormatted[i])) seenDigits += 1;
+      }
+      try {
+        el.setSelectionRange(pos, pos);
+      } catch {
+        // Ignore inputs that disallow selection updates
+      }
+    });
+  }
+  return nextRaw;
+}
+
 export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsProps) {
   const [ongkirMap, setOngkirMap] = useState<Record<string, string>>({});
   const [polosMap, setPolosMap] = useState<Record<string, string>>({});
@@ -37,11 +80,11 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
         const nextOngkir: Record<string, string> = {};
         const nextPolos: Record<string, string> = {};
         for (const c of payload.categories) {
-          nextOngkir[c.id] = String(c.default_ongkir_rp ?? 0);
+          nextOngkir[c.id] = String(Math.round(Number(c.default_ongkir_rp ?? 0)));
           nextPolos[c.id] =
             c.polos_margin_rp === null || c.polos_margin_rp === undefined
               ? ''
-              : String(c.polos_margin_rp);
+              : String(Math.round(Number(c.polos_margin_rp)));
         }
         setOngkirMap(nextOngkir);
         setPolosMap(nextPolos);
@@ -49,12 +92,14 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
         const nextMargins: Record<string, string> = {};
         for (const r of rows) {
           nextMargins[`${r.category_id}:${r.tier_id}`] =
-            r.margin_rp === null || r.margin_rp === undefined ? '' : String(r.margin_rp);
+            r.margin_rp === null || r.margin_rp === undefined
+              ? ''
+              : String(Math.round(Number(r.margin_rp)));
         }
         setMarginMap(nextMargins);
         setCrmPct(String(payload.markups?.CRM ?? 1));
         setSalesPct(String(payload.markups?.SALES ?? 2));
-        setJasaScreenRp(String(payload.jasa_screen_rp ?? 60000));
+        setJasaScreenRp(String(Math.round(Number(payload.jasa_screen_rp ?? 60000))));
       })
       .catch((err) => {
         if (active) setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat setting margin.');
@@ -73,10 +118,11 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
     try {
       const categoriesPayload = payload.categories.map((c) => {
         const rawPolos = (polosMap[c.id] ?? '').trim();
+        const polosNum = rawPolos === '' || rawPolos === '-' ? null : Number(rawPolos);
         return {
           id: c.id,
           default_ongkir_rp: Math.max(0, Number(ongkirMap[c.id]) || 0),
-          polos_margin_rp: rawPolos === '' ? null : Number(rawPolos),
+          polos_margin_rp: polosNum !== null && Number.isFinite(polosNum) ? polosNum : null,
         };
       });
 
@@ -84,10 +130,11 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
       for (const c of payload.categories) {
         for (const t of payload.tiers) {
           const raw = (marginMap[`${c.id}:${t.id}`] ?? '').trim();
+          const num = raw === '' || raw === '-' ? null : Number(raw);
           marginsPayload.push({
             category_id: c.id,
             tier_id: t.id,
-            margin_rp: raw === '' ? null : Number(raw),
+            margin_rp: num !== null && Number.isFinite(num) ? num : null,
           });
         }
       }
@@ -139,8 +186,8 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
                 id={screenInputId}
                 type="text"
                 inputMode="numeric"
-                value={jasaScreenRp}
-                onChange={(e) => setJasaScreenRp(e.target.value.replace(/[^0-9]/g, ''))}
+                value={formatThousandsInput(jasaScreenRp)}
+                onChange={(e) => setJasaScreenRp(parseFormattedNumberInput(e, false))}
                 className="tabular-nums min-h-10 w-full rounded-xl border border-amber-300 bg-[var(--warn-50)] py-1.5 pr-3 pl-8 text-right text-sm font-bold text-amber-950 focus:bg-white"
               />
             </div>
@@ -237,31 +284,27 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
                 <td>
                   <input
                     type="text"
-                    inputMode="decimal"
+                    inputMode="numeric"
                     aria-label={`Pengaman Harga default ${cat.name}`}
-                    value={ongkirMap[cat.id] ?? ''}
-                    onChange={(e) =>
-                      setOngkirMap((prev) => ({
-                        ...prev,
-                        [cat.id]: e.target.value.replace(/[^0-9.]/g, ''),
-                      }))
-                    }
+                    value={formatThousandsInput(ongkirMap[cat.id] ?? '')}
+                    onChange={(e) => {
+                      const next = parseFormattedNumberInput(e, false);
+                      setOngkirMap((prev) => ({ ...prev, [cat.id]: next }));
+                    }}
                     className="tabular-nums min-h-10 w-24 rounded-lg border border-amber-300 bg-[var(--warn-50)] px-2.5 py-1 text-right text-sm font-bold text-amber-950"
                   />
                 </td>
                 <td>
                   <input
                     type="text"
-                    inputMode="decimal"
+                    inputMode="numeric"
                     aria-label={`Barang Polos ${cat.name}`}
-                    value={polosMap[cat.id] ?? ''}
+                    value={formatThousandsInput(polosMap[cat.id] ?? '')}
                     placeholder="—"
-                    onChange={(e) =>
-                      setPolosMap((prev) => ({
-                        ...prev,
-                        [cat.id]: e.target.value.replace(/[^0-9.-]/g, ''),
-                      }))
-                    }
+                    onChange={(e) => {
+                      const next = parseFormattedNumberInput(e, true);
+                      setPolosMap((prev) => ({ ...prev, [cat.id]: next }));
+                    }}
                     className="tabular-nums min-h-10 w-24 rounded-lg border border-sky-300 bg-sky-50/70 px-2.5 py-1 text-right text-sm font-bold text-sky-900 placeholder:text-[var(--ink-muted)]"
                   />
                 </td>
@@ -271,16 +314,14 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
                     <td key={tier.id}>
                       <input
                         type="text"
-                        inputMode="decimal"
+                        inputMode="numeric"
                         aria-label={`Margin ${cat.name} ${tier.label}`}
-                        value={marginMap[key] ?? ''}
+                        value={formatThousandsInput(marginMap[key] ?? '')}
                         placeholder="—"
-                        onChange={(e) =>
-                          setMarginMap((prev) => ({
-                            ...prev,
-                            [key]: e.target.value.replace(/[^0-9.-]/g, ''),
-                          }))
-                        }
+                        onChange={(e) => {
+                          const next = parseFormattedNumberInput(e, true);
+                          setMarginMap((prev) => ({ ...prev, [key]: next }));
+                        }}
                         className="tabular-nums min-h-10 w-24 rounded-lg border border-[var(--border-strong)] bg-white px-2.5 py-1 text-right text-sm font-semibold text-[var(--brand-700)] placeholder:text-[var(--ink-muted)]"
                       />
                     </td>
