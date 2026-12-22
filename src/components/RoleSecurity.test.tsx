@@ -719,4 +719,57 @@ describe('Role-based access control & approval workflow', () => {
     // Tombol Unduh Excel siap dipakai
     expect(screen.getByRole('button', { name: /Unduh Excel \(5 Produk\)/i })).toBeEnabled();
   }, 15000);
+
+  it('adds Jasa Screen (< 1.000 Pcs) in Simulasi Qty, Setting Margin, and separated Cetak vs Polos Salin WA modal', async () => {
+    const user = userEvent.setup();
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
+
+    render(<App />);
+
+    const usernameInput = await screen.findByLabelText(/Username atau Email/i);
+    await user.type(usernameInput, 'admin');
+    await user.type(screen.getByLabelText(/^Password$/i), '123456');
+    await user.click(screen.getByRole('button', { name: /^Masuk$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /^Master Pricelist$/i })).toBeInTheDocument();
+    });
+
+    // Ubah Jasa Screen di Setting Margin & % (sejajar % Sales & % CRM)
+    await user.click(screen.getByRole('button', { name: /Setting Margin & %/i }));
+    const screenInput = (await screen.findByLabelText(/Jasa Screen < 1\.000 Pcs/i)) as HTMLInputElement;
+    expect(screenInput.value).toBe('60000');
+
+    // Kembali ke Master Pricelist & simulasi 50 Pcs (< 1.000)
+    await user.click(screen.getByRole('button', { name: /Master Pricelist/i }));
+    const simInput = (await screen.findByLabelText(/Simulasi Qty/i)) as HTMLInputElement;
+    await user.clear(simInput);
+    await user.type(simInput, '50');
+
+    expect(screen.getAllByText(/\+Screen 60\.000|\+Screen Rp 60\.000/i).length).toBeGreaterThan(0);
+
+    // Klik SLS pada Contoh Cup 10 oz Oval (punya harga Polos & Cetak) -> muncul popup pilihan Cetak vs Polos
+    const row = screen.getByText(/Contoh Cup 10 oz Oval/i).closest('tr');
+    expect(row).not.toBeNull();
+    await user.click(within(row!).getByRole('button', { name: /^SLS$/i }));
+
+    const dialogEl = await screen.findByRole('dialog');
+    expect(within(dialogEl).getByText(/Pilih Format Salin WhatsApp/i)).toBeInTheDocument();
+    expect(within(dialogEl).getByText(/Salin Harga Cetak \/ Sablon/i)).toBeInTheDocument();
+    expect(within(dialogEl).getByText(/Salin Harga Barang Polos/i)).toBeInTheDocument();
+
+    // Klik Salin Harga Barang Polos -> salin hanya polos tanpa Jasa Screen
+    await user.click(within(dialogEl).getByRole('button', { name: /Salin Harga Barang Polos/i }));
+    await waitFor(() => {
+      expect(writeTextMock).toHaveBeenCalledTimes(1);
+    });
+    const copiedText = String(writeTextMock.mock.calls[0]?.[0] ?? '');
+    expect(copiedText).toContain('Harga Barang Polos: Rp 440 / Pcs');
+    expect(copiedText).toContain('Estimasi Total: Rp 22.000');
+    expect(copiedText).not.toContain('Jasa Screen');
+  }, 15000);
 });

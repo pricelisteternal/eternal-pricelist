@@ -123,21 +123,64 @@ export function pickTierForQty(
   return { tier: chosen, unitPrice };
 }
 
+export const JASA_SCREEN_MAX_EXCLUSIVE_QTY = 1000;
+
+export interface OrderSimulationResult {
+  qty: number;
+  unitPrice: number;
+  subtotal: number;
+  jasaScreenFee: number;
+  total: number;
+}
+
+/**
+ * Menghitung simulasi total order cetak/sablon dengan tambahan flat Jasa Screen
+ * khusus pemesanan di bawah 1.000 Pcs.
+ */
+export function calculateOrderSimulation(params: {
+  unitPrice: number;
+  qty: number;
+  jasaScreenRp?: number | null;
+}): OrderSimulationResult {
+  const qty = Number.isFinite(params.qty) ? Math.max(0, Math.floor(params.qty)) : 0;
+  const unitPrice = Number.isFinite(params.unitPrice) ? Math.max(0, params.unitPrice) : 0;
+  const subtotal = unitPrice * qty;
+  const rawScreen = Number(params.jasaScreenRp ?? 0);
+  const jasaScreenFee =
+    qty > 0 && qty < JASA_SCREEN_MAX_EXCLUSIVE_QTY && Number.isFinite(rawScreen) && rawScreen > 0
+      ? rawScreen
+      : 0;
+  return {
+    qty,
+    unitPrice,
+    subtotal,
+    jasaScreenFee,
+    total: subtotal + jasaScreenFee,
+  };
+}
+
+export type WhatsAppQuoteMode = 'CETAK' | 'POLOS' | 'ALL';
+
+export interface FormatWhatsAppQuoteOptions {
+  jasaScreenRp?: number | null;
+  mode?: WhatsAppQuoteMode;
+}
+
 /**
  * Menghasilkan teks daftar harga rapi untuk langsung disalin ke WhatsApp.
- * Bila `simQty > 0`, hanya menyalin rincian harga sesuai jumlah Simulasi Qty tersebut.
- * Bila `simQty` kosong atau 0, menyalin seluruh daftar tier harga yang tersedia.
+ * - `mode: 'POLOS'`: hanya menyalin harga Barang Polos (tanpa Jasa Screen).
+ * - `mode: 'CETAK'`: hanya menyalin harga Cetak/Sablon + Jasa Screen bila qty < 1.000 Pcs.
+ * - `mode: 'ALL'` (default): menyertakan keduanya bila tidak dipisah.
  */
 export function formatWhatsAppQuote(
   product: PricelistProduct,
   channel: 'CRM' | 'SALES',
-  simQty?: number
+  simQty?: number,
+  options?: FormatWhatsAppQuoteOptions
 ): string {
-  const lines: string[] = [
-    `*${product.nama_produk}* (${product.category_name})`,
-    `Kode: ${product.kode_barang}`,
-    '',
-  ];
+  const mode: WhatsAppQuoteMode = options?.mode ?? 'ALL';
+  const rawScreen = Number(options?.jasaScreenRp ?? 0);
+  const jasaScreenRp = Number.isFinite(rawScreen) && rawScreen > 0 ? rawScreen : 0;
 
   const validTiers = product.tiers.filter((t) => {
     const val = channel === 'CRM' ? t.harga_crm : t.harga_sales;
@@ -146,28 +189,60 @@ export function formatWhatsAppQuote(
   const polosPrice =
     channel === 'CRM' ? (product.polos_harga_crm ?? null) : (product.polos_harga_sales ?? null);
   const hasPolos = polosPrice !== null && polosPrice > 0;
+  const cleanQty = typeof simQty === 'number' && Number.isFinite(simQty) ? Math.floor(simQty) : 0;
 
-  if (validTiers.length === 0 && !hasPolos) {
+  const headerSuffix = mode === 'POLOS' ? `${product.category_name} — Polos` : product.category_name;
+  const lines: string[] = [
+    `*${product.nama_produk}* (${headerSuffix})`,
+    `Kode: ${product.kode_barang}`,
+    '',
+  ];
+
+  if (mode === 'POLOS') {
+    if (!hasPolos) {
+      lines.push('Harga Barang Polos belum tersedia — hubungi Administrator.');
+      return lines.join('\n');
+    }
+    if (cleanQty > 0) {
+      lines.push(`• Qty Order: ${formatNumber(cleanQty)} ${product.satuan}`);
+      lines.push(`• Harga Barang Polos: ${formatRupiah(polosPrice)} / ${product.satuan}`);
+      lines.push(`• Estimasi Total: ${formatRupiah(polosPrice * cleanQty)}`);
+    } else {
+      lines.push(`• Harga Barang Polos: ${formatRupiah(polosPrice)} / ${product.satuan}`);
+    }
+    return lines.join('\n');
+  }
+
+  if (validTiers.length === 0 && (mode === 'CETAK' || !hasPolos)) {
     lines.push('Harga belum tersedia — hubungi Administrator.');
     return lines.join('\n');
   }
 
-  const cleanQty = typeof simQty === 'number' && Number.isFinite(simQty) ? Math.floor(simQty) : 0;
   if (cleanQty > 0) {
     const picked = pickTierForQty(product.tiers, cleanQty, channel);
     if (picked) {
-      const total = picked.unitPrice * cleanQty;
+      const sim = calculateOrderSimulation({
+        unitPrice: picked.unitPrice,
+        qty: cleanQty,
+        jasaScreenRp,
+      });
       lines.push(`• Qty Order: ${formatNumber(cleanQty)} ${product.satuan}`);
       lines.push(`• Harga Satuan: ${formatRupiah(picked.unitPrice)}`);
-      lines.push(`• Estimasi Total: ${formatRupiah(total)}`);
-      if (hasPolos) {
+      if (sim.jasaScreenFee > 0) {
+        lines.push(`• Subtotal Produk: ${formatRupiah(sim.subtotal)}`);
+        lines.push(
+          `• Jasa Screen (< 1.000 Pcs): ${formatRupiah(sim.jasaScreenFee)}`
+        );
+      }
+      lines.push(`• Estimasi Total: ${formatRupiah(sim.total)}`);
+      if (mode === 'ALL' && hasPolos) {
         lines.push(
           `• Barang Polos: ${formatRupiah(polosPrice)} / ${product.satuan} (Total ${formatRupiah(polosPrice * cleanQty)})`
         );
       }
       return lines.join('\n');
     }
-    if (hasPolos) {
+    if (mode === 'ALL' && hasPolos) {
       lines.push(`• Qty Order: ${formatNumber(cleanQty)} ${product.satuan}`);
       lines.push(
         `• Barang Polos: ${formatRupiah(polosPrice)} / ${product.satuan} (Total ${formatRupiah(polosPrice * cleanQty)})`
@@ -176,13 +251,20 @@ export function formatWhatsAppQuote(
     }
   }
 
-  if (hasPolos) {
+  if (mode === 'ALL' && hasPolos) {
     lines.push(`• Barang Polos: ${formatRupiah(polosPrice)} / ${product.satuan}`);
   }
 
   for (const t of validTiers) {
     const val = channel === 'CRM' ? t.harga_crm : t.harga_sales;
     lines.push(`• Min. ${t.label}: ${formatRupiah(val)} / ${product.satuan}`);
+  }
+
+  if (jasaScreenRp > 0 && validTiers.length > 0) {
+    lines.push('');
+    lines.push(
+      `_Catatan: Order di bawah 1.000 Pcs dikenakan tambahan Jasa Screen ${formatRupiah(jasaScreenRp)}._`
+    );
   }
 
   return lines.join('\n');

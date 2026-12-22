@@ -91,6 +91,7 @@ interface DemoStore {
   tiers: QtyTier[];
   margins: CategoryTierMarginRow[];
   markups: ChannelMarkups;
+  jasaScreenRp: number;
   products: Array<{
     id: string;
     kode_barang: string;
@@ -351,6 +352,7 @@ function createInitialDemoStore(): DemoStore {
     tiers,
     margins,
     markups: { CRM: 1, SALES: 2 },
+    jasaScreenRp: 60000,
     products,
     requests,
   };
@@ -441,6 +443,7 @@ function buildDemoPricelist(role: UserRole): PricelistPayload {
     role,
     permissions: perms,
     markups: perms.can_manage_margins ? { ...demoStore.markups } : null,
+    jasa_screen_rp: demoStore.jasaScreenRp,
     tiers: [...demoStore.tiers],
     categories: demoStore.categories.map((c) => ({
       ...c,
@@ -609,7 +612,13 @@ export async function saveAdminMarginConfig(params: {
   categories: Array<{ id: string; default_ongkir_rp: number; polos_margin_rp: number | null }>;
   margins: CategoryTierMarginRow[];
   markups: ChannelMarkups;
+  jasa_screen_rp?: number;
 }): Promise<void> {
+  const cleanJasaScreen =
+    params.jasa_screen_rp !== undefined && Number.isFinite(params.jasa_screen_rp)
+      ? Math.max(0, params.jasa_screen_rp)
+      : undefined;
+
   if (!isSupabaseConfigured || !supabase) {
     for (const c of params.categories) {
       const target = demoStore.categories.find((x) => x.id === c.id);
@@ -620,6 +629,9 @@ export async function saveAdminMarginConfig(params: {
     }
     demoStore.margins = params.margins.map((m) => ({ ...m }));
     demoStore.markups = { ...params.markups };
+    if (cleanJasaScreen !== undefined) {
+      demoStore.jasaScreenRp = cleanJasaScreen;
+    }
     return;
   }
 
@@ -647,6 +659,14 @@ export async function saveAdminMarginConfig(params: {
     { onConflict: 'role' }
   );
   if (markupErr) throw new Error(markupErr.message);
+
+  if (cleanJasaScreen !== undefined) {
+    const { error: screenErr } = await supabase.from('app_settings').upsert(
+      { key: 'jasa_screen_rp', numeric_value: cleanJasaScreen },
+      { onConflict: 'key' }
+    );
+    if (screenErr) throw new Error(screenErr.message);
+  }
 }
 
 export async function submitHppChangeRequests(

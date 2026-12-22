@@ -15,6 +15,9 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
   const [marginMap, setMarginMap] = useState<Record<string, string>>({});
   const [crmPct, setCrmPct] = useState<string>(String(payload.markups?.CRM ?? 1));
   const [salesPct, setSalesPct] = useState<string>(String(payload.markups?.SALES ?? 2));
+  const [jasaScreenRp, setJasaScreenRp] = useState<string>(
+    String(payload.jasa_screen_rp ?? 60000)
+  );
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -22,6 +25,7 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
 
   const crmInputId = useId();
   const salesInputId = useId();
+  const screenInputId = useId();
   const tableCaptionId = useId();
 
   useEffect(() => {
@@ -50,6 +54,7 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
         setMarginMap(nextMargins);
         setCrmPct(String(payload.markups?.CRM ?? 1));
         setSalesPct(String(payload.markups?.SALES ?? 2));
+        setJasaScreenRp(String(payload.jasa_screen_rp ?? 60000));
       })
       .catch((err) => {
         if (active) setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat setting margin.');
@@ -96,10 +101,11 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
         categories: categoriesPayload,
         margins: marginsPayload,
         markups: markupsPayload,
+        jasa_screen_rp: Math.max(0, Number(jasaScreenRp) || 0),
       });
 
       setConfirmOpen(false);
-      await onSaved('Setting Margin, Pengaman Harga, Barang Polos & Persentase CRM/Sales diperbarui.');
+      await onSaved('Setting Margin, Pengaman Harga, Barang Polos, Jasa Screen & Persentase CRM/Sales diperbarui.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan margin.');
     } finally {
@@ -121,6 +127,25 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
         </div>
 
         <div className="flex flex-wrap items-end gap-3">
+          <div className="w-44">
+            <label htmlFor={screenInputId} className="mb-1 block text-[11px] font-bold text-amber-800">
+              Jasa Screen &lt; 1.000 Pcs (Rp)
+            </label>
+            <div className="relative">
+              <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-xs font-bold text-[var(--ink-muted)]">
+                Rp
+              </span>
+              <input
+                id={screenInputId}
+                type="text"
+                inputMode="numeric"
+                value={jasaScreenRp}
+                onChange={(e) => setJasaScreenRp(e.target.value.replace(/[^0-9]/g, ''))}
+                className="tabular-nums min-h-10 w-full rounded-xl border border-amber-300 bg-[var(--warn-50)] py-1.5 pr-3 pl-8 text-right text-sm font-bold text-amber-950 focus:bg-white"
+              />
+            </div>
+          </div>
+
           <div className="w-36">
             <label htmlFor={salesInputId} className="mb-1 block text-[11px] font-bold text-[var(--brand-700)]">
               Kenaikan Harga SALES (%)
@@ -270,7 +295,7 @@ export function AdminMarginSettings({ payload, onSaved }: AdminMarginSettingsPro
       <ConfirmDialog
         open={confirmOpen}
         title="Simpan Perubahan Margin & Persentase?"
-        description="Perubahan margin Rupiah, pengaman harga kategori, dan persentase CRM/Sales akan langsung memperbarui seluruh harga pricelist."
+        description="Perubahan margin Rupiah, pengaman harga kategori, Jasa Screen (< 1.000 Pcs), dan persentase CRM/Sales akan langsung memperbarui seluruh harga pricelist."
         confirmLabel="Ya, Simpan & Terapkan"
         busy={saving}
         onConfirm={() => void executeSave()}

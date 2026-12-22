@@ -94,6 +94,7 @@ export interface PricelistPayload {
   role: UserRole;
   permissions?: RolePermissions;
   markups: ChannelMarkups | null;
+  jasa_screen_rp?: number;
   tiers: QtyTier[];
   categories: Category[];
   products: PricelistProduct[];

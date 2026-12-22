@@ -3,6 +3,8 @@ import { Calculator, Check, ChevronRight, Copy, Pencil, Search, X } from 'lucide
 import type { PricelistPayload, PricelistProduct } from '../types/pricing';
 import { fallbackPermissionsForRole } from '../services/pricelistService';
 import {
+  JASA_SCREEN_MAX_EXCLUSIVE_QTY,
+  calculateOrderSimulation,
   ceilRupiah,
   formatHppSourceLabel,
   formatNumber,
@@ -69,6 +71,11 @@ export function PricelistCatalog({
   const [simQty, setSimQty] = useState<number>(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [popupProductId, setPopupProductId] = useState<string | null>(null);
+  const [popupCopyPromptChannel, setPopupCopyPromptChannel] = useState<'CRM' | 'SALES' | null>(null);
+  const [copyChoiceTarget, setCopyChoiceTarget] = useState<{
+    product: PricelistProduct;
+    channel: 'CRM' | 'SALES';
+  } | null>(null);
 
   const searchInputId = useId();
   const simQtyId = useId();
@@ -76,7 +83,9 @@ export function PricelistCatalog({
   const mobileCategoryId = useId();
   const tableCaptionId = useId();
   const popupTitleId = useId();
+  const copyChoiceTitleId = useId();
   const popupDialogRef = useRef<HTMLDialogElement>(null);
+  const copyDialogRef = useRef<HTMLDialogElement>(null);
 
   const perms = payload.permissions ?? fallbackPermissionsForRole(payload.role);
   const canViewHpp = perms.can_view_hpp;
@@ -85,6 +94,9 @@ export function PricelistCatalog({
   const canViewSales = perms.can_view_sales_price;
   const showDualChannels = canViewCrm && canViewSales;
   const parsedSimQty = Math.max(0, simQty);
+  const jasaScreenRp = Math.max(0, Number(payload.jasa_screen_rp ?? 60000) || 0);
+  const isUnderScreenThreshold =
+    parsedSimQty > 0 && parsedSimQty < JASA_SCREEN_MAX_EXCLUSIVE_QTY && jasaScreenRp > 0;
 
   const filteredProducts = useMemo(() => {
     const keywords = query.trim().toUpperCase().split(/\s+/).filter(Boolean);
@@ -128,6 +140,7 @@ export function PricelistCatalog({
     const handleClose = () => {
       dialog.returnValue = '';
       setPopupProductId(null);
+      setPopupCopyPromptChannel(null);
     };
     dialog.addEventListener('close', handleClose);
 
@@ -158,6 +171,34 @@ export function PricelistCatalog({
       cleanupOutside?.();
     };
   }, [isMobile]);
+
+  useEffect(() => {
+    setPopupCopyPromptChannel(null);
+  }, [popupProductId]);
+
+  useEffect(() => {
+    const dialog = copyDialogRef.current;
+    if (!dialog) return;
+    const isCurrentlyOpen = dialog.open || dialog.hasAttribute('open');
+    if (copyChoiceTarget && !isCurrentlyOpen) {
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else dialog.setAttribute('open', '');
+    } else if (!copyChoiceTarget && isCurrentlyOpen) {
+      if (typeof dialog.close === 'function') dialog.close();
+      else dialog.removeAttribute('open');
+    }
+  }, [copyChoiceTarget]);
+
+  useEffect(() => {
+    const dialog = copyDialogRef.current;
+    if (!dialog) return;
+    const handleClose = () => {
+      dialog.returnValue = '';
+      setCopyChoiceTarget(null);
+    };
+    dialog.addEventListener('close', handleClose);
+    return () => dialog.removeEventListener('close', handleClose);
+  }, []);
 
   function handleSimQtyChange(e: ChangeEvent<HTMLInputElement>) {
     const el = e.currentTarget;
@@ -200,20 +241,60 @@ export function PricelistCatalog({
     return { crmPick, slsPick, singlePick };
   }
 
-  async function handleCopyQuote(product: PricelistProduct, channel: 'CRM' | 'SALES') {
-    const text = formatWhatsAppQuote(product, channel, parsedSimQty);
+  async function executeCopyQuote(
+    product: PricelistProduct,
+    channel: 'CRM' | 'SALES',
+    mode: 'CETAK' | 'POLOS'
+  ) {
+    const text = formatWhatsAppQuote(product, channel, parsedSimQty, {
+      jasaScreenRp,
+      mode,
+    });
+    const modeLabel = mode === 'POLOS' ? 'Barang Polos' : 'Cetak';
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(`${product.id}-${channel}`);
+      setCopyChoiceTarget(null);
+      setPopupCopyPromptChannel(null);
       onNotify(
         parsedSimQty > 0
-          ? `Penawaran ${product.nama_produk} (${formatNumber(parsedSimQty)} ${product.satuan} • ${channel}) disalin.`
-          : `Daftar harga ${product.nama_produk} (${channel}) disalin.`
+          ? `Penawaran ${modeLabel} ${product.nama_produk} (${formatNumber(parsedSimQty)} ${product.satuan} • ${channel}) disalin.`
+          : `Daftar harga ${modeLabel} ${product.nama_produk} (${channel}) disalin.`
       );
       setTimeout(() => setCopiedId(null), 1800);
     } catch {
       onNotify('Gagal menyalin ke clipboard — izinkan akses clipboard di browser.');
     }
+  }
+
+  async function handleCopyQuote(
+    product: PricelistProduct,
+    channel: 'CRM' | 'SALES',
+    explicitMode?: 'CETAK' | 'POLOS'
+  ) {
+    if (explicitMode) {
+      await executeCopyQuote(product, channel, explicitMode);
+      return;
+    }
+
+    const hasCetak = product.tiers.some((t) => {
+      const val = channel === 'CRM' ? t.harga_crm : t.harga_sales;
+      return val !== null && val > 0;
+    });
+    const polosPrice =
+      channel === 'CRM' ? (product.polos_harga_crm ?? null) : (product.polos_harga_sales ?? null);
+    const hasPolos = polosPrice !== null && polosPrice > 0;
+
+    if (hasCetak && hasPolos) {
+      if (popupProductId === product.id) {
+        setPopupCopyPromptChannel(channel);
+      } else {
+        setCopyChoiceTarget({ product, channel });
+      }
+      return;
+    }
+
+    await executeCopyQuote(product, channel, hasPolos && !hasCetak ? 'POLOS' : 'CETAK');
   }
 
   const catalogHeading =
@@ -517,17 +598,32 @@ export function PricelistCatalog({
                       <div className="space-y-0.5 leading-tight">
                         {crmPick && (
                           <div className="text-xs font-bold text-blue-700">
-                            CRM: {formatRupiah(crmPick.unitPrice * parsedSimQty)}
+                            CRM:{' '}
+                            {formatRupiah(
+                              calculateOrderSimulation({
+                                unitPrice: crmPick.unitPrice,
+                                qty: parsedSimQty,
+                                jasaScreenRp,
+                              }).total
+                            )}
                           </div>
                         )}
                         {slsPick && (
                           <div className="text-xs font-bold text-[var(--brand-700)]">
-                            SLS: {formatRupiah(slsPick.unitPrice * parsedSimQty)}
+                            SLS:{' '}
+                            {formatRupiah(
+                              calculateOrderSimulation({
+                                unitPrice: slsPick.unitPrice,
+                                qty: parsedSimQty,
+                                jasaScreenRp,
+                              }).total
+                            )}
                           </div>
                         )}
                         {(slsPick || crmPick) ? (
                           <div className="text-[11px] text-[var(--ink-muted)]">
                             Tier {(slsPick ?? crmPick)!.tier.label}
+                            {isUnderScreenThreshold ? ` • +Screen ${formatRupiah(jasaScreenRp)}` : ''}
                           </div>
                         ) : (
                           <div className="text-xs text-[var(--ink-muted)]">—</div>
@@ -536,10 +632,17 @@ export function PricelistCatalog({
                     ) : singlePick ? (
                       <div className="leading-tight">
                         <div className="text-xs font-bold text-[var(--brand-700)]">
-                          {formatRupiah(singlePick.unitPrice * parsedSimQty)}
+                          {formatRupiah(
+                            calculateOrderSimulation({
+                              unitPrice: singlePick.unitPrice,
+                              qty: parsedSimQty,
+                              jasaScreenRp,
+                            }).total
+                          )}
                         </div>
                         <div className="text-[11px] text-[var(--ink-muted)]">
                           @{formatNumber(singlePick.unitPrice)} ({singlePick.tier.label})
+                          {isUnderScreenThreshold ? ` +Screen ${formatNumber(jasaScreenRp)}` : ''}
                         </div>
                       </div>
                     ) : (
@@ -754,19 +857,36 @@ export function PricelistCatalog({
                             <div className="flex flex-col items-end gap-0.5 leading-tight">
                               {crmPick && (
                                 <span className="text-xs font-bold text-blue-700">
-                                  CRM: {formatRupiah(crmPick.unitPrice * parsedSimQty)} (@
-                                  {formatNumber(crmPick.unitPrice)})
+                                  CRM:{' '}
+                                  {formatRupiah(
+                                    calculateOrderSimulation({
+                                      unitPrice: crmPick.unitPrice,
+                                      qty: parsedSimQty,
+                                      jasaScreenRp,
+                                    }).total
+                                  )}{' '}
+                                  (@{formatNumber(crmPick.unitPrice)})
                                 </span>
                               )}
                               {slsPick && (
                                 <span className="text-xs font-bold text-[var(--brand-700)]">
-                                  SLS: {formatRupiah(slsPick.unitPrice * parsedSimQty)} (@
-                                  {formatNumber(slsPick.unitPrice)})
+                                  SLS:{' '}
+                                  {formatRupiah(
+                                    calculateOrderSimulation({
+                                      unitPrice: slsPick.unitPrice,
+                                      qty: parsedSimQty,
+                                      jasaScreenRp,
+                                    }).total
+                                  )}{' '}
+                                  (@{formatNumber(slsPick.unitPrice)})
                                 </span>
                               )}
                               {(slsPick || crmPick) && (
                                 <span className="text-[10px] text-[var(--ink-muted)]">
                                   Tier {(slsPick ?? crmPick)!.tier.label}
+                                  {isUnderScreenThreshold
+                                    ? ` • +Screen ${formatRupiah(jasaScreenRp)}`
+                                    : ''}
                                 </span>
                               )}
                               {(polosCrm || polosSls) && (
@@ -783,16 +903,28 @@ export function PricelistCatalog({
                           )
                         ) : singlePick || (polosSingle !== null && polosSingle > 0) ? (
                           <div className="flex flex-col items-end leading-tight">
-                            {singlePick && (
-                              <>
-                                <span className="font-bold text-[var(--brand-700)]">
-                                  {formatRupiah(singlePick.unitPrice * parsedSimQty)}
-                                </span>
-                                <span className="text-[11px] text-[var(--ink-muted)]">
-                                  @{formatNumber(singlePick.unitPrice)} ({singlePick.tier.label})
-                                </span>
-                              </>
-                            )}
+                            {singlePick && (() => {
+                              const sim = calculateOrderSimulation({
+                                unitPrice: singlePick.unitPrice,
+                                qty: parsedSimQty,
+                                jasaScreenRp,
+                              });
+                              return (
+                                <>
+                                  <span className="font-bold text-[var(--brand-700)]">
+                                    {formatRupiah(sim.total)}
+                                  </span>
+                                  <span className="text-[11px] text-[var(--ink-muted)]">
+                                    @{formatNumber(singlePick.unitPrice)} ({singlePick.tier.label})
+                                  </span>
+                                  {sim.jasaScreenFee > 0 && (
+                                    <span className="text-[10px] font-semibold text-amber-800">
+                                      +Screen {formatRupiah(sim.jasaScreenFee)}
+                                    </span>
+                                  )}
+                                </>
+                              );
+                            })()}
                             {polosSingle !== null && polosSingle > 0 && (
                               <span className="text-[11px] font-semibold text-sky-700">
                                 Polos: {formatRupiah(polosSingle * parsedSimQty)} (@
@@ -1021,16 +1153,28 @@ export function PricelistCatalog({
                           <div className="grid grid-cols-2 gap-2">
                             <div className="rounded-xl border border-blue-200 bg-white px-2.5 py-2">
                               <div className="text-[11px] font-semibold text-blue-700">Harga CRM</div>
-                              {crmPick ? (
-                                <>
-                                  <div className="text-sm font-bold text-blue-700">
-                                    {formatRupiah(crmPick.unitPrice * parsedSimQty)}
-                                  </div>
-                                  <div className="text-[11px] text-[var(--ink-muted)]">
-                                    @{formatNumber(crmPick.unitPrice)} / {p.satuan}
-                                  </div>
-                                </>
-                              ) : (
+                              {crmPick ? (() => {
+                                const sim = calculateOrderSimulation({
+                                  unitPrice: crmPick.unitPrice,
+                                  qty: parsedSimQty,
+                                  jasaScreenRp,
+                                });
+                                return (
+                                  <>
+                                    <div className="text-sm font-bold text-blue-700">
+                                      {formatRupiah(sim.total)}
+                                    </div>
+                                    <div className="text-[11px] text-[var(--ink-muted)]">
+                                      @{formatNumber(crmPick.unitPrice)} / {p.satuan}
+                                    </div>
+                                    {sim.jasaScreenFee > 0 && (
+                                      <div className="text-[10px] font-semibold text-amber-800">
+                                        +Screen {formatRupiah(sim.jasaScreenFee)}
+                                      </div>
+                                    )}
+                                  </>
+                                );
+                              })() : (
                                 <div className="text-xs text-[var(--ink-muted)]">—</div>
                               )}
                             </div>
@@ -1038,16 +1182,28 @@ export function PricelistCatalog({
                               <div className="text-[11px] font-semibold text-[var(--brand-700)]">
                                 Harga Sales
                               </div>
-                              {slsPick ? (
-                                <>
-                                  <div className="text-sm font-bold text-[var(--brand-700)]">
-                                    {formatRupiah(slsPick.unitPrice * parsedSimQty)}
-                                  </div>
-                                  <div className="text-[11px] text-[var(--ink-muted)]">
-                                    @{formatNumber(slsPick.unitPrice)} / {p.satuan}
-                                  </div>
-                                </>
-                              ) : (
+                              {slsPick ? (() => {
+                                const sim = calculateOrderSimulation({
+                                  unitPrice: slsPick.unitPrice,
+                                  qty: parsedSimQty,
+                                  jasaScreenRp,
+                                });
+                                return (
+                                  <>
+                                    <div className="text-sm font-bold text-[var(--brand-700)]">
+                                      {formatRupiah(sim.total)}
+                                    </div>
+                                    <div className="text-[11px] text-[var(--ink-muted)]">
+                                      @{formatNumber(slsPick.unitPrice)} / {p.satuan}
+                                    </div>
+                                    {sim.jasaScreenFee > 0 && (
+                                      <div className="text-[10px] font-semibold text-amber-800">
+                                        +Screen {formatRupiah(sim.jasaScreenFee)}
+                                      </div>
+                                    )}
+                                  </>
+                                );
+                              })() : (
                                 <div className="text-xs text-[var(--ink-muted)]">—</div>
                               )}
                             </div>
@@ -1066,33 +1222,46 @@ export function PricelistCatalog({
                           Harga belum tersedia (HPP belum diisi)
                         </div>
                       )
-                    ) : singlePick ? (
-                      <div className="space-y-1 border-t border-emerald-700/15 pt-2 text-xs">
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <div className="font-semibold text-[var(--ink-primary)]">
-                              Tier {singlePick.tier.label}
+                    ) : singlePick ? (() => {
+                      const sim = calculateOrderSimulation({
+                        unitPrice: singlePick.unitPrice,
+                        qty: parsedSimQty,
+                        jasaScreenRp,
+                      });
+                      return (
+                        <div className="space-y-1 border-t border-emerald-700/15 pt-2 text-xs">
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <div className="font-semibold text-[var(--ink-primary)]">
+                                Tier {singlePick.tier.label}
+                              </div>
+                              <div className="text-[var(--ink-muted)]">
+                                @{formatNumber(singlePick.unitPrice)} / {p.satuan}
+                              </div>
+                              {sim.jasaScreenFee > 0 && (
+                                <div className="text-[11px] font-semibold text-amber-800">
+                                  Subtotal {formatRupiah(sim.subtotal)} + Jasa Screen{' '}
+                                  {formatRupiah(sim.jasaScreenFee)}
+                                </div>
+                              )}
                             </div>
-                            <div className="text-[var(--ink-muted)]">
-                              @{formatNumber(singlePick.unitPrice)} / {p.satuan}
+                            <div className="text-right">
+                              <div className="text-sm font-bold text-[var(--brand-700)]">
+                                {formatRupiah(sim.total)}
+                              </div>
+                              <div className="text-[11px] text-[var(--ink-muted)]">
+                                {formatNumber(parsedSimQty)} {p.satuan}
+                              </div>
                             </div>
                           </div>
-                          <div className="text-right">
-                            <div className="text-sm font-bold text-[var(--brand-700)]">
-                              {formatRupiah(singlePick.unitPrice * parsedSimQty)}
+                          {polosSingle !== null && polosSingle > 0 && (
+                            <div className="rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-sky-800">
+                              Barang Polos: {formatRupiah(polosSingle * parsedSimQty)} (@{formatNumber(polosSingle)} / {p.satuan})
                             </div>
-                            <div className="text-[11px] text-[var(--ink-muted)]">
-                              {formatNumber(parsedSimQty)} {p.satuan}
-                            </div>
-                          </div>
+                          )}
                         </div>
-                        {polosSingle !== null && polosSingle > 0 && (
-                          <div className="rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-sky-800">
-                            Barang Polos: {formatRupiah(polosSingle * parsedSimQty)} (@{formatNumber(polosSingle)} / {p.satuan})
-                          </div>
-                        )}
-                      </div>
-                    ) : (
+                      );
+                    })() : (
                       <div className="border-t border-emerald-700/15 pt-2 text-xs text-[var(--ink-muted)]">
                         Harga belum tersedia
                       </div>
@@ -1211,6 +1380,44 @@ export function PricelistCatalog({
                 </div>
 
                 {/* Tombol Aksi di Footer Popup */}
+                {popupCopyPromptChannel ? (
+                  <div className="space-y-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3">
+                    <p className="text-xs font-bold text-[var(--ink-primary)]">
+                      Pilih jenis harga yang mau disalin ({popupCopyPromptChannel}):
+                    </p>
+                    <div className="flex flex-col gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyQuote(p, popupCopyPromptChannel, 'CETAK')}
+                        className="inline-flex min-h-10 items-center justify-between rounded-xl bg-[var(--brand-700)] px-3.5 py-2 text-xs font-bold text-white hover:bg-[var(--brand-600)]"
+                      >
+                        <span>Salin Harga Cetak / Sablon</span>
+                        {isUnderScreenThreshold && (
+                          <span className="text-[10px] font-normal opacity-90">
+                            +Screen {formatRupiah(jasaScreenRp)}
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyQuote(p, popupCopyPromptChannel, 'POLOS')}
+                        className="inline-flex min-h-10 items-center justify-between rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-bold text-sky-900 hover:bg-sky-100"
+                      >
+                        <span>Salin Harga Barang Polos</span>
+                        <span className="text-[10px] font-normal text-sky-700">
+                          Tanpa Jasa Screen
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPopupCopyPromptChannel(null)}
+                        className="min-h-8 rounded-xl border border-[var(--border-subtle)] bg-white px-3 py-1 text-xs font-semibold text-[var(--ink-muted)]"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  </div>
+                ) : (
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   {showDualChannels ? (
                     <>
@@ -1284,11 +1491,113 @@ export function PricelistCatalog({
                     </button>
                   ) : null}
                 </div>
+                )}
               </div>
             );
           })()}
         </dialog>
       )}
+
+      {/* Dialog Pilihan Format Salin WhatsApp (Cetak vs Barang Polos) */}
+      <dialog
+        ref={copyDialogRef}
+        aria-labelledby={copyChoiceTitleId}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        onClick={(e) => {
+          if (e.target === copyDialogRef.current) setCopyChoiceTarget(null);
+        }}
+      >
+        {copyChoiceTarget && (() => {
+          const { product, channel } = copyChoiceTarget;
+          const polosVal =
+            channel === 'CRM' ? product.polos_harga_crm ?? 0 : product.polos_harga_sales ?? 0;
+          const tierPick =
+            parsedSimQty > 0 ? pickTierForQty(product.tiers, parsedSimQty, channel) : null;
+          const cetakSim = tierPick
+            ? calculateOrderSimulation({
+                unitPrice: tierPick.unitPrice,
+                qty: parsedSimQty,
+                jasaScreenRp,
+              })
+            : null;
+
+          return (
+            <div className="space-y-4 p-5">
+              <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+                <div>
+                  <h3 id={copyChoiceTitleId} className="text-base font-bold text-[var(--ink-primary)]">
+                    Pilih Format Salin WhatsApp
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+                    {product.nama_produk} ({channel})
+                    {parsedSimQty > 0 ? ` • Simulasi ${formatNumber(parsedSimQty)} ${product.satuan}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCopyChoiceTarget(null)}
+                  aria-label="Tutup pilihan salin WA"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-track)]"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyQuote(product, channel, 'CETAK')}
+                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-[var(--brand-50)] px-4 py-3 text-left transition hover:bg-emerald-100"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-[var(--brand-700)]">
+                      Salin Harga Cetak / Sablon
+                    </p>
+                    <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+                      {cetakSim
+                        ? cetakSim.jasaScreenFee > 0
+                          ? `Total ${formatRupiah(cetakSim.total)} (termasuk Jasa Screen ${formatRupiah(cetakSim.jasaScreenFee)})`
+                          : `Total ${formatRupiah(cetakSim.total)} (@${formatNumber(cetakSim.unitPrice)} / ${product.satuan})`
+                        : jasaScreenRp > 0
+                          ? `Daftar tier cetak + info Jasa Screen ${formatRupiah(jasaScreenRp)} (< 1.000 Pcs)`
+                          : 'Daftar lengkap tier harga cetak/sablon'}
+                    </p>
+                  </div>
+                  <Copy className="h-4 w-4 shrink-0 text-[var(--brand-700)]" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyQuote(product, channel, 'POLOS')}
+                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-sky-300 bg-sky-50 px-4 py-3 text-left transition hover:bg-sky-100"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-sky-900">
+                      Salin Harga Barang Polos
+                    </p>
+                    <p className="mt-0.5 text-xs text-sky-800">
+                      {parsedSimQty > 0 && polosVal > 0
+                        ? `Total ${formatRupiah(polosVal * parsedSimQty)} (@${formatNumber(polosVal)} / ${product.satuan}, tanpa Jasa Screen)`
+                        : `Harga satuan ${formatRupiah(polosVal)} / ${product.satuan} (tanpa Jasa Screen)`}
+                    </p>
+                  </div>
+                  <Copy className="h-4 w-4 shrink-0 text-sky-800" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={() => setCopyChoiceTarget(null)}
+                  className="min-h-9 rounded-xl border border-[var(--border-strong)] bg-white px-4 py-1.5 text-xs font-semibold text-[var(--ink-primary)]"
+                >
+                  Batal
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </dialog>
     </section>
   );
 }

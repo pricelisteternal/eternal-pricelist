@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  calculateOrderSimulation,
   calculateTierPrices,
   ceilRupiah,
   ceilToMultiple5,
@@ -144,6 +145,71 @@ describe('pricing utilities', () => {
     expect(simQuote).not.toContain('(Tier');
     expect(simQuote).toContain('Estimasi Total: Rp 2.755.000');
     expect(simQuote).not.toContain('Min. 1.000 Pcs:');
+  });
+
+  it('adds flat Jasa Screen for order qty < 1.000 Pcs on CETAK quotes and keeps POLOS quotes separate without Jasa Screen', () => {
+    const product: PricelistProduct = {
+      id: 'p-screen',
+      kode_barang: '100272',
+      nama_produk: '10 oz Oval 8 gr BSM',
+      category_id: 'c-1',
+      category_name: 'CUP',
+      satuan: 'Pcs',
+      is_active: true,
+      hpp_beli: 290,
+      ongkir_override_rp: null,
+      ongkir_efektif_rp: 40,
+      hpp_efektif: 330,
+      polos_harga_crm: 435,
+      polos_harga_sales: 440,
+      tiers: [
+        {
+          tier_id: 't-50',
+          min_qty: 50,
+          label: '50 Pcs',
+          margin_rp: 170,
+          harga_dasar: 500,
+          harga_crm: 500,
+          harga_sales: 500,
+        },
+        {
+          tier_id: 't-1000',
+          min_qty: 1000,
+          label: '1.000 Pcs',
+          margin_rp: 210,
+          harga_dasar: 540,
+          harga_crm: 545,
+          harga_sales: 550,
+        },
+      ],
+    };
+
+    const sim50 = calculateOrderSimulation({ unitPrice: 500, qty: 50, jasaScreenRp: 60000 });
+    expect(sim50.subtotal).toBe(25000);
+    expect(sim50.jasaScreenFee).toBe(60000);
+    expect(sim50.total).toBe(85000);
+
+    const sim1000 = calculateOrderSimulation({ unitPrice: 550, qty: 1000, jasaScreenRp: 60000 });
+    expect(sim1000.jasaScreenFee).toBe(0);
+    expect(sim1000.total).toBe(550000);
+
+    const cetakUnder1000 = formatWhatsAppQuote(product, 'SALES', 50, {
+      jasaScreenRp: 60000,
+      mode: 'CETAK',
+    });
+    expect(cetakUnder1000).toContain('Subtotal Produk: Rp 25.000');
+    expect(cetakUnder1000).toContain('Jasa Screen (< 1.000 Pcs): Rp 60.000');
+    expect(cetakUnder1000).toContain('Estimasi Total: Rp 85.000');
+    expect(cetakUnder1000).not.toContain('Barang Polos');
+
+    const polosOnly50 = formatWhatsAppQuote(product, 'SALES', 50, {
+      jasaScreenRp: 60000,
+      mode: 'POLOS',
+    });
+    expect(polosOnly50).toContain('Harga Barang Polos: Rp 440 / Pcs');
+    expect(polosOnly50).toContain('Estimasi Total: Rp 22.000');
+    expect(polosOnly50).not.toContain('Jasa Screen');
+    expect(polosOnly50).not.toContain('Min.');
   });
 
   it('parses Accurate Excel/CSV rows and matches by kode_barang or nama_produk', () => {
