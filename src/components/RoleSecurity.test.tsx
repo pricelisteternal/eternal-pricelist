@@ -798,24 +798,33 @@ describe('Role-based access control & approval workflow', () => {
       ).toBeInTheDocument();
     });
 
-    // Verify matrix columns & cheapest highlight
-    expect(screen.getByRole('columnheader', { name: /Kode Barang/i })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: /Nama Barang/i })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: /PT NUR CIPTA ABADI/i })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: /TOKO 60/i })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: /CV BERKAH SINAR ABADI/i })).toBeInTheDocument();
+    // Mode default: Perbandingan Rapi (menampilkan Termurah, Termahal, Selisih, dan kenaikan +Rp per supplier)
     expect(screen.getAllByText('Termurah').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/PT NUR CIPTA ABADI/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/TOKO 60/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/CV BERKAH SINAR ABADI/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Selisih Rp 90/i)).toBeInTheDocument();
+    expect(screen.getByText(/\+Rp 90/i)).toBeInTheDocument();
 
-    // Filter by specific supplier -> shows only matching product & supplier column
+    // Filter by specific supplier -> narrows to matching products
     await user.selectOptions(screen.getByLabelText(/Supplier:/i), 'TOKO 60');
-    expect(screen.getByText(/Contoh Cup 10 oz Oval/i)).toBeInTheDocument();
-    expect(screen.queryByRole('columnheader', { name: /CV BERKAH SINAR ABADI/i })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Contoh Cup 10 oz Oval/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Selisih Rp 10/i)).not.toBeInTheDocument();
 
-    // Reset supplier & test search ("10 oz") + Sync button
+    // Reset supplier, switch to Tabel Matriks toggle -> shows matrix columns including Termurah & Selisih
     await user.selectOptions(screen.getByLabelText(/Supplier:/i), 'ALL');
+    await user.click(screen.getByRole('button', { name: /Tabel Matriks/i }));
+    const matrixTable = screen.getByRole('table');
+    expect(within(matrixTable).getByRole('columnheader', { name: /Kode Barang/i })).toBeInTheDocument();
+    expect(within(matrixTable).getByRole('columnheader', { name: /Nama Barang/i })).toBeInTheDocument();
+    expect(within(matrixTable).getByRole('columnheader', { name: /Termurah/i })).toBeInTheDocument();
+    expect(within(matrixTable).getByRole('columnheader', { name: /Selisih/i })).toBeInTheDocument();
+    expect(within(matrixTable).getByRole('columnheader', { name: /PT NUR CIPTA ABADI/i })).toBeInTheDocument();
+    expect(within(matrixTable).getByRole('columnheader', { name: /TOKO 60/i })).toBeInTheDocument();
+
     const searchInput = screen.getByLabelText(/Cari produk atau supplier/i);
     await user.type(searchInput, '10 oz');
-    expect(screen.getByText(/Contoh Cup 10 oz Oval/i)).toBeInTheDocument();
+    expect(within(matrixTable).getByText(/Contoh Cup 10 oz Oval/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Sync Supplier dari Accurate/i }));
     await waitFor(() => {
