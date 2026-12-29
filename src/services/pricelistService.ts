@@ -1737,7 +1737,8 @@ export async function fetchProductSupplierPrices(): Promise<ProductSupplierPrice
 }
 
 export async function syncAccurateSupplierPrices(
-  cutoffDate = '2026-09-01'
+  cutoffDate = '2026-09-01',
+  endDate?: string
 ): Promise<AccurateSupplierSyncResult> {
   if (!isSupabaseConfigured || !supabase) {
     const uniqueProds = new Set(demoStore.supplierPrices.map((r) => r.product_id));
@@ -1757,6 +1758,7 @@ export async function syncAccurateSupplierPrices(
     body: {
       action: 'sync_suppliers',
       cutoffDate,
+      ...(endDate ? { endDate } : {}),
     },
   });
 
@@ -1771,5 +1773,65 @@ export async function syncAccurateSupplierPrices(
     upsertedCount: Number(data?.upsertedCount ?? 0),
     matchedProductCount: Number(data?.matchedProductCount ?? 0),
     supplierCount: Number(data?.supplierCount ?? 0),
+  };
+}
+
+export async function syncAccurateSupplierPricesChunked(
+  cutoffDate = '2026-09-01',
+  onProgress?: (label: string) => void
+): Promise<AccurateSupplierSyncResult> {
+  if (!isSupabaseConfigured || !supabase) {
+    return syncAccurateSupplierPrices(cutoffDate);
+  }
+
+  const startMs = Date.parse(`${cutoffDate}T00:00:00Z`);
+  const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+  const endMs = Date.parse(`${todayIso}T00:00:00Z`);
+  const windowDays = 21;
+  const dayMs = 86_400_000;
+
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs - startMs <= windowDays * dayMs) {
+    return syncAccurateSupplierPrices(cutoffDate);
+  }
+
+  // Pull newest windows first so latest invoices land in Supabase immediately
+  const windows: Array<{ from: string; to: string }> = [];
+  let curEnd = endMs;
+  while (curEnd >= startMs) {
+    const curStart = Math.max(startMs, curEnd - (windowDays - 1) * dayMs);
+    windows.push({
+      from: new Date(curStart).toISOString().slice(0, 10),
+      to: new Date(curEnd).toISOString().slice(0, 10),
+    });
+    curEnd = curStart - dayMs;
+  }
+
+  let dbName = 'Accurate Online';
+  let invoicesScannedCount = 0;
+  let failedInvoiceDetailsCount = 0;
+  let upsertedCount = 0;
+  let matchedProductCount = 0;
+  let supplierCount = 0;
+
+  for (let i = 0; i < windows.length; i += 1) {
+    const w = windows[i];
+    onProgress?.(`Tarik periode ${i + 1}/${windows.length} (${w.from} s/d ${w.to})...`);
+    const res = await syncAccurateSupplierPrices(w.from, w.to);
+    dbName = res.dbName;
+    invoicesScannedCount += res.invoicesScannedCount;
+    failedInvoiceDetailsCount += res.failedInvoiceDetailsCount;
+    upsertedCount += res.upsertedCount;
+    matchedProductCount = Math.max(matchedProductCount, res.matchedProductCount);
+    supplierCount = Math.max(supplierCount, res.supplierCount);
+  }
+
+  return {
+    dbName,
+    cutoffDate,
+    invoicesScannedCount,
+    failedInvoiceDetailsCount,
+    upsertedCount,
+    matchedProductCount,
+    supplierCount,
   };
 }

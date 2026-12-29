@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { PricelistPayload, PricelistProduct, ProductSupplierPrice } from '../types/pricing';
-import { syncAccurateSupplierPrices } from '../services/pricelistService';
+import { syncAccurateSupplierPricesChunked } from '../services/pricelistService';
 import { formatNumber } from '../utils/pricing';
 
 interface AdminSupplierPricesProps {
@@ -184,6 +184,7 @@ export function AdminSupplierPrices({
   const [searchFocused, setSearchFocused] = useState(false);
   const [cutoffDate, setCutoffDate] = useState('2026-09-01');
   const [syncBusy, setSyncBusy] = useState(false);
+  const [syncProgress, setSyncProgress] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -367,10 +368,11 @@ export function AdminSupplierPrices({
 
   async function handleSyncSuppliers() {
     setSyncBusy(true);
+    setSyncProgress('Menghubungi Accurate...');
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const res = await syncAccurateSupplierPrices(cutoffDate);
+      const res = await syncAccurateSupplierPricesChunked(cutoffDate, setSyncProgress);
       const summary = `Sync Supplier Accurate (${res.dbName}) selesai: ${formatNumber(
         res.invoicesScannedCount
       )} faktur dipindai sejak ${cutoffDate}, ${formatNumber(
@@ -384,6 +386,7 @@ export function AdminSupplierPrices({
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menarik harga supplier dari Accurate.');
     } finally {
       setSyncBusy(false);
+      setSyncProgress(null);
     }
   }
 
@@ -589,7 +592,11 @@ export function AdminSupplierPrices({
             <p className="mt-1 max-w-2xl text-xs text-gray-600">
               Otomatis mengurutkan penawaran supplier dari{' '}
               <span className="font-semibold text-gray-800">termurah ke termahal</span> beserta
-              selisih harganya. Diperbarui otomatis saat faktur Accurate masuk dan{' '}
+              selisih harganya. Diperbarui{' '}
+              <span className="font-semibold text-emerald-700">
+                otomatis setiap 15 menit (08:00–20:00 WIB)
+              </span>{' '}
+              serta jadwal harian 06:00 WIB, dan{' '}
               <span className="font-semibold text-gray-800">
                 tidak mengubah HPP aktif di Master Pricelist
               </span>
@@ -618,7 +625,7 @@ export function AdminSupplierPrices({
               className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncBusy ? 'animate-spin' : ''}`} />
-              {syncBusy ? 'Menarik dari Accurate...' : 'Sync Supplier dari Accurate'}
+              {syncBusy ? (syncProgress || 'Menarik dari Accurate...') : 'Sync Supplier dari Accurate'}
             </button>
 
             <button

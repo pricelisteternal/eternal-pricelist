@@ -396,15 +396,19 @@ function collectSupplierPriceCandidate(
 async function flushSupplierPriceRows(
   adminClient: ReturnType<typeof createClient>,
   map: Map<string, SupplierPriceUpsertRow>
-) {
+): Promise<number> {
   const rows = Array.from(map.values());
+  let upserted = 0;
   for (let i = 0; i < rows.length; i += 300) {
     const chunk = rows.slice(i, i + 300);
-    const { error } = await adminClient.rpc('upsert_product_supplier_prices', { p_rows: chunk });
+    const { data, error } = await adminClient.rpc('upsert_product_supplier_prices', { p_rows: chunk });
     if (error) {
       console.error('accurate-webhook upsert_product_supplier_prices error:', error.message);
+    } else {
+      upserted += Number((data as { upserted_count?: number } | null)?.upserted_count ?? 0);
     }
   }
+  return upserted;
 }
 
 Deno.serve(async (req) => {
@@ -682,110 +686,114 @@ Deno.serve(async (req) => {
     };
 
     const acc = await connectAccurate();
-    const isCron =
-      typeof body === 'object' &&
-      body !== null &&
-      !Array.isArray(body) &&
-      (body as Record<string, unknown>).action === 'daily_sync';
+    const cronAction =
+      typeof body === 'object' && body !== null && !Array.isArray(body)
+        ? String((body as Record<string, unknown>).action ?? '')
+        : '';
+    const isCron = cronAction === 'daily_sync' || cronAction === 'auto_sync';
+    const isAutoPoll = cronAction === 'auto_sync';
 
     // =========================================================================
-    // MODE A: DAILY FALLBACK SYNC (Cron)
+    // MODE A: SCHEDULED AUTO-SYNC / DAILY BACKUP (GitHub Actions / Cron)
+    // - auto_sync: lightweight lookback (default 2 days), fetches only items on those invoices (~3-5s)
+    // - daily_sync: full 7-day backup + Nilai Satuan refresh across all active items
     // =========================================================================
     if (isCron) {
       const lookbackDays = Math.min(
         30,
-        Math.max(1, Number((body as Record<string, unknown>).lookbackDays ?? 7) || 7)
+        Math.max(1, Number((body as Record<string, unknown>).lookbackDays ?? (isAutoPoll ? 2 : 7)) || (isAutoPoll ? 2 : 7))
       );
       const d = new Date();
       d.setUTCDate(d.getUTCDate() - lookbackDays);
       const cutoffIso = d.toISOString().slice(0, 10);
       const cutoffFormatted = formatAccurateDate(cutoffIso);
 
-      // Pull active items for metadata & Nilai Satuan (balanceUnitCost)
-      const activeItems: AccurateItemDetail[] = [];
-      let page = 1;
-      while (page <= 30) {
-        const res = await acc.get(
-          `/item/list.do?fields=id,no,name,itemType,suspended,itemCategory,unit1,unit2,ratio2,unit3,ratio3,unit4,ratio4,unit5,ratio5,balanceUnitCost,cost&filter.suspended=false&filter.itemType=INVENTORY&sp.page=${page}&sp.pageSize=100`
-        );
-        const rows = (res.d ?? []) as AccurateItemDetail[];
-        if (rows.length === 0) break;
-        activeItems.push(...rows);
-        const pageCount = Number((res.sp as { pageCount?: number } | undefined)?.pageCount ?? 1);
-        if (page >= pageCount) break;
-        page += 1;
-      }
-
-      const itemMetaById = new Map<number, AccurateItemDetail>(activeItems.map((it) => [it.id, it]));
+      const itemMetaById = new Map<number, AccurateItemDetail>();
       let newProductsCount = 0;
       let queuedCount = 0;
-      const seenAccIds = new Set<number>();
-      const productMetaBatch: Array<{ id: string; patch: Record<string, unknown> }> = [];
-      const pendingProductIds = new Set((pendingReqs ?? []).map((r) => r.product_id));
 
-      // Fallback get-nearest-cost hanya untuk barang yang balanceUnitCost=0 & perlu update Nilai Satuan
-      const zeroCostItems = activeItems.filter((it) => {
-        const rawCost = Number(it.balanceUnitCost ?? it.avgCost ?? it.cost ?? 0);
-        if (rawCost > 0) return false;
-        const existing = prodByAccId.get(it.id) ?? prodByKode.get(String(it.no ?? '').trim().toUpperCase());
-        if (existing) {
-          return Number(existing.nilai_satuan_accurate ?? 0) <= 0 || pendingProductIds.has(existing.id);
+      if (!isAutoPoll) {
+        // Full daily backup: pull active items for metadata & Nilai Satuan (balanceUnitCost)
+        const activeItems: AccurateItemDetail[] = [];
+        let page = 1;
+        while (page <= 30) {
+          const res = await acc.get(
+            `/item/list.do?fields=id,no,name,itemType,suspended,itemCategory,unit1,unit2,ratio2,unit3,ratio3,unit4,ratio4,unit5,ratio5,balanceUnitCost,cost&filter.suspended=false&filter.itemType=INVENTORY&sp.page=${page}&sp.pageSize=100`
+          );
+          const rows = (res.d ?? []) as AccurateItemDetail[];
+          if (rows.length === 0) break;
+          activeItems.push(...rows);
+          const pageCount = Number((res.sp as { pageCount?: number } | undefined)?.pageCount ?? 1);
+          if (page >= pageCount) break;
+          page += 1;
         }
-        const accCatName = String(it.itemCategory?.name ?? '').trim().toUpperCase();
-        return activeMapByAccName.has(accCatName);
-      });
-      const nearestByItemNo = new Map<string, number>();
-      for (let i = 0; i < Math.min(zeroCostItems.length, 80); i += 8) {
-        const batch = zeroCostItems.slice(i, i + 8);
-        const vals = await Promise.all(batch.map((it) => fetchNearestCost(String(it.no ?? ''))));
-        batch.forEach((it, idx) => {
-          if (vals[idx] > 0) nearestByItemNo.set(String(it.no ?? '').trim().toUpperCase(), vals[idx]);
+
+        for (const it of activeItems) itemMetaById.set(it.id, it);
+        const productMetaBatch: Array<{ id: string; patch: Record<string, unknown> }> = [];
+        const pendingProductIds = new Set((pendingReqs ?? []).map((r) => r.product_id));
+
+        // Fallback get-nearest-cost hanya untuk barang yang balanceUnitCost=0 & perlu update Nilai Satuan
+        const zeroCostItems = activeItems.filter((it) => {
+          const rawCost = Number(it.balanceUnitCost ?? it.avgCost ?? it.cost ?? 0);
+          if (rawCost > 0) return false;
+          const existing = prodByAccId.get(it.id) ?? prodByKode.get(String(it.no ?? '').trim().toUpperCase());
+          if (existing) {
+            return Number(existing.nilai_satuan_accurate ?? 0) <= 0 || pendingProductIds.has(existing.id);
+          }
+          const accCatName = String(it.itemCategory?.name ?? '').trim().toUpperCase();
+          return activeMapByAccName.has(accCatName);
         });
-      }
-
-      for (const it of activeItems) {
-        const existing = prodByAccId.get(it.id) ?? prodByKode.get(String(it.no ?? '').trim().toUpperCase());
-        if (existing) {
-          seenAccIds.add(it.id);
-          const conv = Number(existing.konversi_satuan ?? 1) || 1;
-          const accCatName = String(it.itemCategory?.name ?? '').trim();
-          const targetCatId = activeMapByAccName.get(accCatName.toUpperCase());
-          const rawVal =
-            Number(it.balanceUnitCost ?? it.avgCost ?? it.cost ?? 0) ||
-            nearestByItemNo.get(String(it.no ?? '').trim().toUpperCase()) ||
-            0;
-          const nilaiSatuan = ceilHpp1(rawVal / conv);
-
-          const patch: Record<string, unknown> = {};
-          if (!existing.accurate_item_id) patch.accurate_item_id = it.id;
-          if (it.name && it.name.trim() && it.name.trim() !== existing.nama_produk) {
-            patch.nama_produk = it.name.trim();
-          }
-          if (!it.suspended && !existing.is_active && targetCatId) patch.is_active = true;
-          if (nilaiSatuan > 0 && Math.abs(nilaiSatuan - Number(existing.nilai_satuan_accurate ?? 0)) >= 1) {
-            patch.nilai_satuan_accurate = nilaiSatuan;
-          }
-          if (Object.keys(patch).length > 0) {
-            productMetaBatch.push({ id: existing.id, patch });
-          }
-          continue;
+        const nearestByItemNo = new Map<string, number>();
+        for (let i = 0; i < Math.min(zeroCostItems.length, 80); i += 8) {
+          const batch = zeroCostItems.slice(i, i + 8);
+          const vals = await Promise.all(batch.map((it) => fetchNearestCost(String(it.no ?? ''))));
+          batch.forEach((it, idx) => {
+            if (vals[idx] > 0) nearestByItemNo.set(String(it.no ?? '').trim().toUpperCase(), vals[idx]);
+          });
         }
-        const { product, created } = await ensureProductForAccItem(it);
-        if (created) newProductsCount += 1;
-        if (product) seenAccIds.add(it.id);
-      }
 
-      for (let i = 0; i < productMetaBatch.length; i += 15) {
-        const chunk = productMetaBatch.slice(i, i + 15);
-        await Promise.all(
-          chunk.map((u) => adminClient.from('products').update(u.patch).eq('id', u.id))
-        );
+        for (const it of activeItems) {
+          const existing = prodByAccId.get(it.id) ?? prodByKode.get(String(it.no ?? '').trim().toUpperCase());
+          if (existing) {
+            const conv = Number(existing.konversi_satuan ?? 1) || 1;
+            const accCatName = String(it.itemCategory?.name ?? '').trim();
+            const targetCatId = activeMapByAccName.get(accCatName.toUpperCase());
+            const rawVal =
+              Number(it.balanceUnitCost ?? it.avgCost ?? it.cost ?? 0) ||
+              nearestByItemNo.get(String(it.no ?? '').trim().toUpperCase()) ||
+              0;
+            const nilaiSatuan = ceilHpp1(rawVal / conv);
+
+            const patch: Record<string, unknown> = {};
+            if (!existing.accurate_item_id) patch.accurate_item_id = it.id;
+            if (it.name && it.name.trim() && it.name.trim() !== existing.nama_produk) {
+              patch.nama_produk = it.name.trim();
+            }
+            if (!it.suspended && !existing.is_active && targetCatId) patch.is_active = true;
+            if (nilaiSatuan > 0 && Math.abs(nilaiSatuan - Number(existing.nilai_satuan_accurate ?? 0)) >= 1) {
+              patch.nilai_satuan_accurate = nilaiSatuan;
+            }
+            if (Object.keys(patch).length > 0) {
+              productMetaBatch.push({ id: existing.id, patch });
+            }
+            continue;
+          }
+          const { created } = await ensureProductForAccItem(it);
+          if (created) newProductsCount += 1;
+        }
+
+        for (let i = 0; i < productMetaBatch.length; i += 15) {
+          const chunk = productMetaBatch.slice(i, i + 15);
+          await Promise.all(
+            chunk.map((u) => adminClient.from('products').update(u.patch).eq('id', u.id))
+          );
+        }
       }
 
       // Scan purchase invoices >= lookback cutoff
       const allInvoices: Array<{ id: number; transDate: string }> = [];
       let invPage = 1;
-      while (invPage <= 15) {
+      while (invPage <= (isAutoPoll ? 5 : 15)) {
         const invList = await acc.get(
           `/purchase-invoice/list.do?fields=id,transDate&filter.transDate.op=GREATER_EQUAL_THAN&filter.transDate.val=${encodeURIComponent(cutoffFormatted)}&sp.sort=transDate|desc&sp.page=${invPage}&sp.pageSize=100`
         );
@@ -806,7 +814,7 @@ Deno.serve(async (req) => {
         invPage += 1;
       }
 
-      const supplierMap = new Map<string, SupplierPriceUpsertRow>();
+      const fetchedInvDetails: Array<Record<string, unknown>> = [];
       for (let i = 0; i < allInvoices.length; i += 4) {
         const batch = allInvoices.slice(i, i + 4);
         const details = await Promise.all(
@@ -814,47 +822,81 @@ Deno.serve(async (req) => {
         );
         for (const det of details) {
           const invDetail = (det as { d?: Record<string, unknown> } | null)?.d;
-          if (!invDetail) continue;
-          const candidates = extractInvoiceCandidates(invDetail, itemMetaById);
-          for (const c of candidates) {
-            const accItem = itemMetaById.get(c.itemId);
-            if (!accItem) continue;
-            const prod = prodByAccId.get(c.itemId) ?? prodByKode.get(accItem.no.trim().toUpperCase());
-            if (!prod) continue;
-            collectSupplierPriceCandidate(supplierMap, prod.id, c);
-            const queued = await queueHppProposal({
-              product: prod,
-              hppBaru: c.exactRawPerUnit,
-              invoiceNo: c.invoiceNo || null,
-              invoiceDate: c.transDateIso,
-              supplierName: c.vendor || null,
-              notes: c.notes,
-            });
-            if (queued) queuedCount += 1;
+          if (invDetail) fetchedInvDetails.push(invDetail);
+        }
+      }
+
+      if (isAutoPoll && fetchedInvDetails.length > 0) {
+        const neededIds = new Set<number>();
+        for (const invDetail of fetchedInvDetails) {
+          const lines = (invDetail.detailItem ?? []) as Array<Record<string, unknown>>;
+          for (const line of lines) {
+            const lid = Number((line.item as { id?: number } | undefined)?.id ?? 0);
+            if (lid > 0 && !itemMetaById.has(lid)) neededIds.add(lid);
+          }
+        }
+        const idsArr = Array.from(neededIds);
+        for (let i = 0; i < idsArr.length; i += 6) {
+          const batchIds = idsArr.slice(i, i + 6);
+          const itemDetails = await Promise.all(
+            batchIds.map((id) => acc.get(`/item/detail.do?id=${id}`).catch(() => null))
+          );
+          for (const res of itemDetails) {
+            const it = (res as { d?: AccurateItemDetail } | null)?.d;
+            if (it?.id) {
+              itemMetaById.set(it.id, it);
+              const { created } = await ensureProductForAccItem(it);
+              if (created) newProductsCount += 1;
+            }
           }
         }
       }
-      await flushSupplierPriceRows(adminClient, supplierMap);
 
-      // Nilai Satuan (balanceUnitCost) sudah diperbarui otomatis ke kolom nilai_satuan_accurate pada produk;
-      // antrean Approval Harga dari daily_sync fokus ke faktur pembelian aktual agar tidak membanjiri antrean.
+      const supplierMap = new Map<string, SupplierPriceUpsertRow>();
+      for (const invDetail of fetchedInvDetails) {
+        const candidates = extractInvoiceCandidates(invDetail, itemMetaById);
+        for (const c of candidates) {
+          const accItem = itemMetaById.get(c.itemId);
+          if (!accItem) continue;
+          const prod = prodByAccId.get(c.itemId) ?? prodByKode.get(accItem.no.trim().toUpperCase());
+          if (!prod) continue;
+          collectSupplierPriceCandidate(supplierMap, prod.id, c);
+          const queued = await queueHppProposal({
+            product: prod,
+            hppBaru: c.exactRawPerUnit,
+            invoiceNo: c.invoiceNo || null,
+            invoiceDate: c.transDateIso,
+            supplierName: c.vendor || null,
+            notes: c.notes,
+          });
+          if (queued) queuedCount += 1;
+        }
+      }
+      const supplierUpsertedCount = await flushSupplierPriceRows(adminClient, supplierMap);
 
-      const summary = `Jadwal cadangan harian (${allInvoices.length} faktur sejak ${cutoffIso}): ${queuedCount} antrean HPP baru, ${newProductsCount} produk baru.`;
-      const logError = await logEvent({
-        trigger_source: 'CRON',
-        event_type: 'DAILY_SYNC',
-        queued_count: queuedCount,
-        new_products_count: newProductsCount,
-        status: 'SUCCESS',
-        summary,
-      });
+      const summary = isAutoPoll
+        ? `Auto-sync berkala (${allInvoices.length} faktur sejak ${cutoffIso}): ${queuedCount} antrean HPP, ${supplierUpsertedCount} harga supplier, ${newProductsCount} produk baru.`
+        : `Jadwal cadangan harian (${allInvoices.length} faktur sejak ${cutoffIso}): ${queuedCount} antrean HPP baru, ${supplierUpsertedCount} harga supplier, ${newProductsCount} produk baru.`;
+
+      let logError: string | null = null;
+      if (!isAutoPoll || queuedCount > 0 || newProductsCount > 0 || supplierUpsertedCount > 0) {
+        logError = await logEvent({
+          trigger_source: 'CRON',
+          event_type: isAutoPoll ? 'AUTO_SYNC' : 'DAILY_SYNC',
+          queued_count: queuedCount,
+          new_products_count: newProductsCount,
+          status: 'SUCCESS',
+          summary,
+        });
+      }
 
       return jsonResponse(200, {
         success: true,
-        mode: 'daily_sync',
+        mode: isAutoPoll ? 'auto_sync' : 'daily_sync',
         dbName: acc.dbName,
         invoicesScanned: allInvoices.length,
         queuedCount,
+        supplierUpsertedCount,
         newProductsCount,
         logInserted: logError === null,
         logError,

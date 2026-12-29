@@ -475,6 +475,7 @@ Deno.serve(async (req) => {
             ? 'INVOICE'
             : 'HIGHEST';
       const cutoffIso = String(payload.cutoffDate ?? '2026-09-01');
+      const endDateIso = payload.endDate ? String(payload.endDate).slice(0, 10) : null;
 
       const [{ data: mappings }, { data: existingProducts }, { data: pendingReqs }] = await Promise.all([
         adminClient.from('accurate_category_mappings').select('*'),
@@ -587,6 +588,9 @@ Deno.serve(async (req) => {
             const iso = parseAccurateDateToIso(row.transDate);
             if (iso && iso < cutoffIso) {
               hitBeforeCutoff = true;
+              continue;
+            }
+            if (iso && endDateIso && iso > endDateIso) {
               continue;
             }
             allInvoices.push(row);

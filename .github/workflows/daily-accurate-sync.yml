@@ -1,32 +1,59 @@
-name: Daily Accurate Sync Fallback
+name: Accurate Auto Sync
 
 on:
   schedule:
-    # Setiap hari pukul 23:00 UTC (06:00 WIB) sebagai cadangan pengaman jika ada webhook terlewat
+    # Setiap 15 menit sepanjang jam kerja (08:00–20:00 WIB = 01:00–13:00 UTC) tarik faktur terbaru otomatis (~3-5 detik)
+    - cron: "*/15 1-13 * * *"
+    # Cadangan harian penuh pukul 23:00 UTC (06:00 WIB) untuk Nilai Satuan & lookback 7 hari
     - cron: "0 23 * * *"
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Mode sync: auto_sync (cepat 2 hari) atau daily_sync (penuh 7 hari)"
+        required: false
+        default: "daily_sync"
+      lookbackDays:
+        description: "Jumlah hari ke belakang"
+        required: false
+        default: "7"
 
 jobs:
-  daily-sync:
+  accurate-sync:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger Accurate daily fallback sync
+      - name: Trigger Accurate Sync
         env:
           SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
           WEBHOOK_SECRET: ${{ secrets.ACCURATE_WEBHOOK_SECRET }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+          INPUT_MODE: ${{ github.event.inputs.mode }}
+          INPUT_DAYS: ${{ github.event.inputs.lookbackDays }}
         run: |
           if [ -z "$SUPABASE_URL" ] || [ -z "$WEBHOOK_SECRET" ]; then
-            echo "Skipping daily sync: VITE_SUPABASE_URL or ACCURATE_WEBHOOK_SECRET not configured in GitHub Secrets yet."
+            echo "Skipping sync: VITE_SUPABASE_URL or ACCURATE_WEBHOOK_SECRET not configured in GitHub Secrets yet."
             exit 0
           fi
+
+          if [ -n "$INPUT_MODE" ]; then
+            ACTION="$INPUT_MODE"
+            DAYS="${INPUT_DAYS:-7}"
+          elif [ "$EVENT_SCHEDULE" = "0 23 * * *" ]; then
+            ACTION="daily_sync"
+            DAYS="7"
+          else
+            ACTION="auto_sync"
+            DAYS="2"
+          fi
+
+          echo "Running Accurate $ACTION (lookbackDays=$DAYS)..."
           HTTP_STATUS=$(curl -sS -o /tmp/sync_out.json -w "%{http_code}" \
             -X POST "${SUPABASE_URL}/functions/v1/accurate-webhook" \
             -H "Content-Type: application/json" \
             -H "x-webhook-secret: ${WEBHOOK_SECRET}" \
-            -d '{"action":"daily_sync","lookbackDays":7}')
+            -d "{\"action\":\"${ACTION}\",\"lookbackDays\":${DAYS}}")
           cat /tmp/sync_out.json
           echo ""
           if [ "$HTTP_STATUS" -lt 200 ] || [ "$HTTP_STATUS" -ge 300 ]; then
-            echo "Daily Accurate sync failed with HTTP $HTTP_STATUS"
+            echo "Accurate sync failed with HTTP $HTTP_STATUS"
             exit 1
           fi
