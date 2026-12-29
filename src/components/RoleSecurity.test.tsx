@@ -805,6 +805,8 @@ describe('Role-based access control & approval workflow', () => {
     expect(screen.getAllByText(/CV BERKAH SINAR ABADI/i).length).toBeGreaterThan(0);
     expect(screen.getByText(/Selisih Rp 90/i)).toBeInTheDocument();
     expect(screen.getByText(/\+Rp 90/i)).toBeInTheDocument();
+    expect(screen.getByText(/Incl\. Pengiriman \+Rp 15,50/i)).toBeInTheDocument();
+    expect(screen.getByText(/\(Nota Rp 484\)/i)).toBeInTheDocument();
 
     // Filter by specific supplier -> narrows to matching products
     await user.selectOptions(screen.getByLabelText(/Supplier:/i), 'TOKO 60');

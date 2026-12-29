@@ -369,7 +369,7 @@ function createInitialDemoStore(): DemoStore {
         unit_price: 500,
         invoice_no: 'PI.2026.12.0004',
         invoice_date: '2026-12-10',
-        notes: 'Faktur 500 Pcs @ Rp 500/Pcs',
+        notes: 'Faktur 500 Pcs @ Rp 499,50 → bulat Rp 500/Pcs (incl. alokasi biaya +Rp 15,50)',
         source: 'ACCURATE_API',
         updated_at: new Date().toISOString(),
       }

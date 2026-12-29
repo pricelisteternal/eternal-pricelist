@@ -48,6 +48,73 @@ function formatPct(pct: number): string {
   return `${pct.toFixed(1).replace('.', ',')}%`;
 }
 
+function parseIndoDecimal(raw: string): number {
+  const cleaned = raw.trim().replace(/\./g, '').replace(',', '.');
+  const val = Number(cleaned);
+  return Number.isFinite(val) ? val : 0;
+}
+
+function formatFlexibleRp(val: number): string {
+  if (!Number.isFinite(val) || val <= 0) return '0';
+  const rounded2 = Math.round(val * 100) / 100;
+  if (Math.abs(rounded2 - Math.round(rounded2)) < 0.005) {
+    return formatNumber(Math.round(rounded2));
+  }
+  const [intPart, decPart] = rounded2.toFixed(2).split('.');
+  return `${formatNumber(Number(intPart))},${decPart}`;
+}
+
+interface ParsedSupplierNote {
+  qtyLabel: string | null;
+  hasExpenseAlloc: boolean;
+  expenseLabel: string | null;
+  expenseVal: number;
+  baseNotaLabel: string | null;
+}
+
+function parseSupplierNote(notes: string | null | undefined, unitPrice: number): ParsedSupplierNote {
+  if (!notes) {
+    return {
+      qtyLabel: null,
+      hasExpenseAlloc: false,
+      expenseLabel: null,
+      expenseVal: 0,
+      baseNotaLabel: null,
+    };
+  }
+
+  const qtyMatch = notes.match(/Faktur\s+([\d.,]+)\s+([A-Za-z0-9]+)/i);
+  const qtyNum = qtyMatch ? parseIndoDecimal(qtyMatch[1]) : 0;
+  const qtyLabel =
+    qtyMatch && qtyNum > 0 ? `${formatNumber(Math.round(qtyNum))} ${qtyMatch[2]}` : null;
+
+  const allocMatch = notes.match(/\(incl\.\s*alokasi biaya\s*\+Rp\s*([^)]+)\)/i);
+  if (!allocMatch) {
+    return {
+      qtyLabel,
+      hasExpenseAlloc: false,
+      expenseLabel: null,
+      expenseVal: 0,
+      baseNotaLabel: null,
+    };
+  }
+
+  const expenseRaw = allocMatch[1].trim();
+  const expenseVal = parseIndoDecimal(expenseRaw);
+  const exactMatch = notes.match(/@\s*Rp\s*([\d.,]+)|→\s*Rp\s*([\d.,]+)/i);
+  const exactVal = exactMatch ? parseIndoDecimal(exactMatch[1] ?? exactMatch[2] ?? '') : 0;
+  const effectiveTotal = exactVal > 0 ? exactVal : unitPrice;
+  const baseVal = effectiveTotal > expenseVal ? effectiveTotal - expenseVal : 0;
+
+  return {
+    qtyLabel,
+    hasExpenseAlloc: expenseVal > 0,
+    expenseLabel: expenseRaw,
+    expenseVal,
+    baseNotaLabel: baseVal > 0 ? formatFlexibleRp(baseVal) : null,
+  };
+}
+
 /**
  * Administrator-only sub-menu comparing latest Accurate purchase invoice prices
  * across suppliers per product (ranking cheapest-to-expensive with price spread analytics).
@@ -284,12 +351,15 @@ export function AdminSupplierPrices({
           const entry = bySupplierKey.get(sup.key);
           rowCells.push(entry ? Number(entry.unit_price) : '-');
           if (entry) {
+            const noteInfo = parseSupplierNote(entry.notes, Number(entry.unit_price));
             detailRows.push({
               'Kode Barang': product.kode_barang,
               'Nama Barang': product.nama_produk,
               Kategori: product.category_name,
               Supplier: entry.supplier_name,
               'Harga Faktur Terakhir (Rp)': Number(entry.unit_price),
+              'Alokasi Pengiriman (Rp/Pcs)': noteInfo.hasExpenseAlloc ? noteInfo.expenseVal : 0,
+              'Qty Faktur': noteInfo.qtyLabel ?? '-',
               'No. Faktur': entry.invoice_no ?? '-',
               'Tanggal Faktur': entry.invoice_date ?? '-',
               Catatan: entry.notes ?? '-',
@@ -770,6 +840,7 @@ export function AdminSupplierPrices({
                           const isCheapest = idx === 0 || diffFromMin === 0;
                           const isSelectedSup =
                             supplierFilter !== 'ALL' && entry.supplier_key === supplierFilter;
+                          const noteInfo = parseSupplierNote(entry.notes, price);
 
                           return (
                             <div
@@ -817,9 +888,23 @@ export function AdminSupplierPrices({
                                 </div>
                               </div>
 
+                              {noteInfo.hasExpenseAlloc && noteInfo.expenseLabel && (
+                                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded bg-sky-50 px-2 py-1 text-[10px] text-sky-900">
+                                  <span className="font-bold text-sky-800">
+                                    Incl. Pengiriman +Rp {noteInfo.expenseLabel}
+                                  </span>
+                                  {noteInfo.baseNotaLabel && (
+                                    <span className="text-sky-700">
+                                      (Nota Rp {noteInfo.baseNotaLabel})
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+
                               <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-gray-500">
                                 <span className="truncate font-mono">
                                   {entry.invoice_no ? `#${entry.invoice_no}` : 'Faktur'}
+                                  {noteInfo.qtyLabel ? ` • ${noteInfo.qtyLabel}` : ''}
                                 </span>
                                 <span className="shrink-0">{formatShortDate(entry.invoice_date)}</span>
                               </div>
@@ -927,6 +1012,7 @@ export function AdminSupplierPrices({
                       const isCheapest =
                         entry != null && minPrice !== null && Number(entry.unit_price) === minPrice;
                       const diff = entry && minPrice !== null ? Number(entry.unit_price) - minPrice : 0;
+                      const noteInfo = entry ? parseSupplierNote(entry.notes, Number(entry.unit_price)) : null;
 
                       return (
                         <td
@@ -960,6 +1046,11 @@ export function AdminSupplierPrices({
                                 {entry.invoice_no ? `#${entry.invoice_no}` : 'Faktur'}{' '}
                                 • {formatShortDate(entry.invoice_date)}
                               </div>
+                              {noteInfo?.hasExpenseAlloc && noteInfo.expenseLabel && (
+                                <div className="mt-0.5 text-[10px] font-semibold text-sky-700">
+                                  Incl. kirim +Rp {noteInfo.expenseLabel}
+                                </div>
+                              )}
                             </div>
                           ) : (
                             <span className="text-gray-300">-</span>
