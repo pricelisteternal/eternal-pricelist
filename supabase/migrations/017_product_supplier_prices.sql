@@ -132,7 +132,7 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.upsert_product_supplier_prices(JSONB) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.upsert_product_supplier_prices(JSONB) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.upsert_product_supplier_prices(JSONB) TO authenticated, service_role;
 
 -- Seed awal dari riwayat faktur pembelian Accurate yang sudah tercatat di database
 SELECT public.upsert_product_supplier_prices(
