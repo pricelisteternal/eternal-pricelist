@@ -828,6 +828,14 @@ describe('Role-based access control & approval workflow', () => {
     await user.type(searchInput, '10 oz');
     expect(within(matrixTable).getByText(/Contoh Cup 10 oz Oval/i)).toBeInTheDocument();
 
+    // Typing "12" must NOT match "10 oz Oval" via PI.2026.12.0011 invoice date/number, and opens live search dropdown
+    await user.clear(searchInput);
+    await user.type(searchInput, '12 oz');
+    const liveList = await screen.findByRole('listbox', { name: /Saran live search produk/i });
+    expect(within(liveList).getByText(/Contoh Cup 12 oz/i)).toBeInTheDocument();
+    expect(within(matrixTable).queryByText(/Contoh Cup 10 oz Oval/i)).not.toBeInTheDocument();
+    await user.clear(searchInput);
+
     await user.click(screen.getByRole('button', { name: /Sync Supplier dari Accurate/i }));
     await waitFor(() => {
       expect(

@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
   Building2,
@@ -8,6 +8,7 @@ import {
   Search,
   Table2,
   TrendingDown,
+  X,
 } from 'lucide-react';
 import type { PricelistPayload, PricelistProduct, ProductSupplierPrice } from '../types/pricing';
 import { syncAccurateSupplierPrices } from '../services/pricelistService';
@@ -72,6 +73,55 @@ interface ParsedSupplierNote {
   baseNotaLabel: string | null;
 }
 
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesSupplierSearch(
+  item: ProductComparisonSummary,
+  rawQuery: string
+): { matched: boolean; exactScore: number } {
+  const cleanQ = rawQuery.trim().replace(/\s+/g, ' ').toUpperCase();
+  if (!cleanQ) return { matched: true, exactScore: 0 };
+
+  const isInvoiceLookup = cleanQ.startsWith('#') || cleanQ.startsWith('PI.');
+  const kodeUpper = item.product.kode_barang.trim().toUpperCase();
+  const nameUpper = item.product.nama_produk.trim().replace(/\s+/g, ' ').toUpperCase();
+  const catUpper = item.product.category_name.trim().toUpperCase();
+  const supplierUpper = item.entries.map((e) => e.supplier_name.toUpperCase()).join(' ');
+  const invoiceUpper = isInvoiceLookup
+    ? item.entries.map((e) => (e.invoice_no ?? '').toUpperCase()).join(' ')
+    : '';
+
+  const textBag = `${kodeUpper} ${nameUpper} ${catUpper} ${supplierUpper} ${invoiceUpper}`;
+  const boundaryBag = `${nameUpper} ${catUpper} ${supplierUpper}`;
+  const tokens = cleanQ.replace(/^#/, '').split(/\s+/).filter(Boolean);
+
+  for (const tok of tokens) {
+    if (/^\d+$/.test(tok) && !isInvoiceLookup) {
+      const reNum = new RegExp(`(?<!\\d)${escapeRegExp(tok)}(?!\\d)`);
+      if (!kodeUpper.includes(tok) && !reNum.test(boundaryBag)) {
+        return { matched: false, exactScore: 0 };
+      }
+    } else if (!textBag.includes(tok)) {
+      return { matched: false, exactScore: 0 };
+    }
+  }
+
+  let exactScore = 0;
+  if (kodeUpper === cleanQ || nameUpper === cleanQ) {
+    exactScore = 4;
+  } else if (nameUpper.startsWith(cleanQ)) {
+    exactScore = 3;
+  } else if (nameUpper.includes(cleanQ)) {
+    exactScore = 2;
+  } else if (kodeUpper.startsWith(cleanQ) || supplierUpper.includes(cleanQ)) {
+    exactScore = 1;
+  }
+
+  return { matched: true, exactScore };
+}
+
 function parseSupplierNote(notes: string | null | undefined, unitPrice: number): ParsedSupplierNote {
   if (!notes) {
     return {
@@ -131,6 +181,7 @@ export function AdminSupplierPrices({
   const [catFilter, setCatFilter] = useState<string>('ALL');
   const [supplierFilter, setSupplierFilter] = useState<string>('ALL');
   const [query, setQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
   const [cutoffDate, setCutoffDate] = useState('2026-09-01');
   const [syncBusy, setSyncBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
@@ -142,6 +193,13 @@ export function AdminSupplierPrices({
   const supplierSelectId = useId();
   const sortSelectId = useId();
   const tableCaptionId = useId();
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    };
+  }, []);
 
   // Group supplier rows per product and build sorted supplier directory (most products first)
   const { byProduct, allSuppliers } = useMemo(() => {
@@ -237,37 +295,63 @@ export function AdminSupplierPrices({
   }, [allSummaries, activeProducts.length]);
 
   const filteredSummaries = useMemo(() => {
-    const kw = query.trim().toUpperCase().split(/\s+/).filter(Boolean);
-    const list = allSummaries.filter((item) => {
+    const scored: Array<{ item: ProductComparisonSummary; exactScore: number }> = [];
+    const hasQuery = query.trim().length > 0;
+
+    for (const item of allSummaries) {
       const { product, entries, bySupplierKey } = item;
-      if (scope === 'HAS_SUPPLIER' && entries.length === 0) return false;
-      if (scope === 'MULTI_SUPPLIER' && entries.length < 2) return false;
-      if (catFilter !== 'ALL' && product.category_id !== catFilter) return false;
-      if (supplierFilter !== 'ALL' && !bySupplierKey.has(supplierFilter)) return false;
+      if (scope === 'HAS_SUPPLIER' && entries.length === 0) continue;
+      if (scope === 'MULTI_SUPPLIER' && entries.length < 2) continue;
+      if (catFilter !== 'ALL' && product.category_id !== catFilter) continue;
+      if (supplierFilter !== 'ALL' && !bySupplierKey.has(supplierFilter)) continue;
 
-      if (kw.length === 0) return true;
-      const supText = entries
-        .map((e) => `${e.supplier_name} ${e.invoice_no ?? ''}`)
-        .join(' ');
-      const hay =
-        `${product.kode_barang} ${product.nama_produk} ${product.category_name} ${supText}`.toUpperCase();
-      return kw.every((k) => hay.includes(k));
-    });
+      const matchRes = matchesSupplierSearch(item, query);
+      if (!matchRes.matched) continue;
+      scored.push({ item, exactScore: matchRes.exactScore });
+    }
 
-    return list.sort((a, b) => {
+    scored.sort((a, b) => {
+      if (hasQuery && b.exactScore !== a.exactScore) {
+        return b.exactScore - a.exactScore;
+      }
       if (sortMode === 'SPREAD_DESC') {
-        if (b.spreadRp !== a.spreadRp) return b.spreadRp - a.spreadRp;
-        if (b.entries.length !== a.entries.length) return b.entries.length - a.entries.length;
+        if (b.item.spreadRp !== a.item.spreadRp) return b.item.spreadRp - a.item.spreadRp;
+        if (b.item.entries.length !== a.item.entries.length) {
+          return b.item.entries.length - a.item.entries.length;
+        }
       } else if (sortMode === 'SUPPLIER_COUNT_DESC') {
-        if (b.entries.length !== a.entries.length) return b.entries.length - a.entries.length;
-        if (b.spreadRp !== a.spreadRp) return b.spreadRp - a.spreadRp;
+        if (b.item.entries.length !== a.item.entries.length) {
+          return b.item.entries.length - a.item.entries.length;
+        }
+        if (b.item.spreadRp !== a.item.spreadRp) return b.item.spreadRp - a.item.spreadRp;
       } else if (sortMode === 'LATEST_DATE_DESC') {
-        const dCmp = b.latestDate.localeCompare(a.latestDate);
+        const dCmp = b.item.latestDate.localeCompare(a.item.latestDate);
         if (dCmp !== 0) return dCmp;
       }
-      return a.product.nama_produk.localeCompare(b.product.nama_produk);
+      return a.item.product.nama_produk.localeCompare(b.item.product.nama_produk);
     });
+
+    return scored.map((s) => s.item);
   }, [allSummaries, scope, catFilter, supplierFilter, query, sortMode]);
+
+  const liveSuggestions = useMemo(() => {
+    if (!query.trim()) return [];
+    const matches: Array<{ item: ProductComparisonSummary; exactScore: number }> = [];
+    for (const item of allSummaries) {
+      if (catFilter !== 'ALL' && item.product.category_id !== catFilter) continue;
+      if (supplierFilter !== 'ALL' && !item.bySupplierKey.has(supplierFilter)) continue;
+      const m = matchesSupplierSearch(item, query);
+      if (m.matched) matches.push({ item, exactScore: m.exactScore });
+    }
+    matches.sort((a, b) => {
+      if (b.exactScore !== a.exactScore) return b.exactScore - a.exactScore;
+      if (b.item.entries.length !== a.item.entries.length) {
+        return b.item.entries.length - a.item.entries.length;
+      }
+      return a.item.product.nama_produk.localeCompare(b.item.product.nama_produk);
+    });
+    return matches.slice(0, 8).map((m) => m.item);
+  }, [allSummaries, catFilter, supplierFilter, query]);
 
   const visibleSuppliers = useMemo(() => {
     if (supplierFilter !== 'ALL') {
@@ -637,13 +721,97 @@ export function AdminSupplierPrices({
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
             <input
               id={searchId}
-              type="search"
+              type="text"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Cari nama barang, kode barang, no faktur, atau supplier..."
+              onFocus={() => {
+                if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+                setSearchFocused(true);
+              }}
+              onBlur={() => {
+                if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+                blurTimerRef.current = setTimeout(() => setSearchFocused(false), 150);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setSearchFocused(false);
+              }}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setSearchFocused(true);
+              }}
+              placeholder="Ketik langsung nama barang, kode, supplier (atau #no.faktur)..."
               aria-label="Cari produk atau supplier"
-              className="w-full rounded-lg border border-gray-300 bg-white py-2 pl-9 pr-3 text-xs text-gray-900 placeholder:text-gray-400 focus:border-emerald-700 focus:outline-none"
+              autoComplete="off"
+              className="w-full rounded-lg border border-gray-300 bg-white py-2 pl-9 pr-8 text-xs text-gray-900 placeholder:text-gray-400 focus:border-emerald-700 focus:outline-none"
             />
+            {query && (
+              <button
+                type="button"
+                aria-label="Bersihkan pencarian"
+                onClick={() => {
+                  setQuery('');
+                  setSearchFocused(false);
+                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            {searchFocused && query.trim().length > 0 && (
+              <div
+                role="listbox"
+                aria-label="Saran live search produk"
+                className="absolute left-0 right-0 top-full z-30 mt-1 max-h-72 overflow-y-auto rounded-xl border border-gray-200 bg-white shadow-lg"
+              >
+                {liveSuggestions.length === 0 ? (
+                  <div className="px-3 py-2.5 text-xs text-gray-500">
+                    Tidak ada barang atau supplier yang cocok dengan &ldquo;{query.trim()}&rdquo;.
+                  </div>
+                ) : (
+                  liveSuggestions.map((s) => (
+                    <button
+                      key={s.product.id}
+                      type="button"
+                      role="option"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setQuery(s.product.nama_produk);
+                        if (s.entries.length === 0 && scope !== 'ALL_ACTIVE') {
+                          setScope('ALL_ACTIVE');
+                        }
+                        setSearchFocused(false);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 border-b border-gray-100 px-3 py-2 text-left text-xs last:border-none hover:bg-emerald-50/70"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-gray-900">
+                          {s.product.nama_produk}
+                        </p>
+                        <p className="text-[11px] text-gray-500">
+                          {s.product.kode_barang} • {s.product.category_name}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        {s.cheapest ? (
+                          <>
+                            <p className="font-mono text-xs font-bold text-emerald-700">
+                              Rp {formatNumber(s.cheapest.unit_price)}
+                            </p>
+                            <p className="text-[10px] text-gray-500">
+                              {s.entries.length} supplier
+                            </p>
+                          </>
+                        ) : (
+                          <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-500">
+                            Belum ada faktur
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2 md:col-span-4">
