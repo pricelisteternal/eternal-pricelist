@@ -776,4 +776,77 @@ describe('Role-based access control & approval workflow', () => {
     expect(copiedText).toContain('Estimasi Total: Rp 22.000');
     expect(copiedText).not.toContain('Jasa Screen');
   }, 15000);
+
+  it('shows Harga Supplier matrix strictly to ADMINISTRATOR with product/supplier filtering and sync', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const usernameInput = await screen.findByLabelText(/Username atau Email/i);
+    await user.type(usernameInput, 'admin');
+    await user.type(screen.getByLabelText(/^Password$/i), '123456');
+    await user.click(screen.getByRole('button', { name: /^Masuk$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /^Master Pricelist$/i })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Harga Supplier/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /Harga Supplier \(Faktur Terakhir Accurate\)/i })
+      ).toBeInTheDocument();
+    });
+
+    // Verify matrix columns & cheapest highlight
+    expect(screen.getByRole('columnheader', { name: /Kode Barang/i })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /Nama Barang/i })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /PT NUR CIPTA ABADI/i })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /TOKO 60/i })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /CV BERKAH SINAR ABADI/i })).toBeInTheDocument();
+    expect(screen.getAllByText('Termurah').length).toBeGreaterThan(0);
+
+    // Filter by specific supplier -> shows only matching product & supplier column
+    await user.selectOptions(screen.getByLabelText(/Supplier:/i), 'TOKO 60');
+    expect(screen.getByText(/Contoh Cup 10 oz Oval/i)).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: /CV BERKAH SINAR ABADI/i })).not.toBeInTheDocument();
+
+    // Reset supplier & test search ("10 oz") + Sync button
+    await user.selectOptions(screen.getByLabelText(/Supplier:/i), 'ALL');
+    const searchInput = screen.getByLabelText(/Cari produk atau supplier/i);
+    await user.type(searchInput, '10 oz');
+    expect(screen.getByText(/Contoh Cup 10 oz Oval/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Sync Supplier dari Accurate/i }));
+    await waitFor(() => {
+      expect(
+        screen.getAllByText(/Sync Supplier Accurate \(Demo Preview DB\) selesai/i).length
+      ).toBeGreaterThan(0);
+    });
+  }, 15000);
+
+  it('hides Harga Supplier sub-menu from KEPALA_PENJUALAN and SALES', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(await screen.findByLabelText(/Username atau Email/i), 'kepala');
+    await user.type(screen.getByLabelText(/^Password$/i), '123456');
+    await user.click(screen.getByRole('button', { name: /^Masuk$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Kepala Penjualan — Pricelist & HPP/i })).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: /Harga Supplier/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Keluar/i }));
+
+    await user.type(await screen.findByLabelText(/Username atau Email/i), 'sales');
+    await user.type(screen.getByLabelText(/^Password$/i), '123456');
+    await user.click(screen.getByRole('button', { name: /^Masuk$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Pricelist SALES/i })).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: /Harga Supplier/i })).not.toBeInTheDocument();
+  }, 15000);
 });

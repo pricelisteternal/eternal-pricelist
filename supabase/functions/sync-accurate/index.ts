@@ -466,7 +466,8 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (action === 'preview_sync') {
+    if (action === 'preview_sync' || action === 'sync_suppliers') {
+      const isSupplierOnly = action === 'sync_suppliers';
       const hppSource =
         payload.hppSource === 'AVG_COST'
           ? 'AVG_COST'
@@ -478,7 +479,9 @@ Deno.serve(async (req) => {
       const [{ data: mappings }, { data: existingProducts }, { data: pendingReqs }] = await Promise.all([
         adminClient.from('accurate_category_mappings').select('*'),
         adminClient.from('products').select('id, kode_barang, nama_produk, category_id, hpp_beli, nilai_satuan_accurate, konversi_satuan, is_active, accurate_item_id'),
-        adminClient.from('hpp_change_requests').select('product_id, invoice_no, hpp_baru').eq('status', 'PENDING'),
+        isSupplierOnly
+          ? Promise.resolve({ data: [] as Array<{ product_id: string; invoice_no: string | null; hpp_baru: number }> })
+          : adminClient.from('hpp_change_requests').select('product_id, invoice_no, hpp_baru').eq('status', 'PENDING'),
       ]);
 
       const activeMapByAccName = new Map<string, string>();
@@ -488,7 +491,7 @@ Deno.serve(async (req) => {
         }
       }
 
-      if (activeMapByAccName.size === 0) {
+      if (!isSupplierOnly && activeMapByAccName.size === 0) {
         return jsonResponse(400, {
           error: 'Belum ada Mapping Kategori Accurate yang aktif. Tarik & petakan kategori di Master Produk terlebih dahulu.',
         });
@@ -728,11 +731,25 @@ Deno.serve(async (req) => {
       const newProducts: Array<Record<string, unknown>> = [];
       const hppChanges: Array<Record<string, unknown>> = [];
       const productMetaUpdates: Array<{ id: string; patch: Record<string, unknown> }> = [];
+      const supplierRowsMap = new Map<
+        string,
+        {
+          product_id: string;
+          supplier_name: string;
+          unit_price: number;
+          invoice_no: string | null;
+          invoice_date: string | null;
+          notes: string;
+          source: 'ACCURATE_API';
+        }
+      >();
       let skippedByCategory = 0;
       let unchangedCount = 0;
 
       // Fallback get-nearest-cost hanya untuk barang termapping dengan balanceUnitCost = 0 yang perlu Nilai Satuan
-      const zeroCostMappedItems = activeItems.filter((item) => {
+      const zeroCostMappedItems = isSupplierOnly
+        ? []
+        : activeItems.filter((item) => {
         if (item.suspended) return false;
         const accCatName = String(item.itemCategory?.name ?? '').trim().toUpperCase();
         if (!activeMapByAccName.has(accCatName)) return false;
@@ -762,13 +779,13 @@ Deno.serve(async (req) => {
         if (item.suspended) continue;
         const accCatName = String(item.itemCategory?.name ?? '').trim();
         const targetCatId = activeMapByAccName.get(accCatName.toUpperCase());
-        if (!targetCatId) {
+        const existing = prodByAccId.get(item.id) ?? prodByKode.get(item.no.trim().toUpperCase());
+        if (!targetCatId && (!isSupplierOnly || !existing)) {
           skippedByCategory += 1;
           continue;
         }
 
         seenAccIds.add(item.id);
-        const existing = prodByAccId.get(item.id) ?? prodByKode.get(item.no.trim().toUpperCase());
         const conv = Number(existing?.konversi_satuan ?? 1) || 1;
         const baseUnitLabel = String(item.unit1?.name ?? 'Pcs').trim();
         const rawAvgVal =
@@ -855,6 +872,35 @@ Deno.serve(async (req) => {
           }
           return false;
         };
+
+        // Catat harga faktur pembelian terakhir per (Produk, Supplier) untuk menu Harga Supplier
+        if (existing && rawConverted.length > 0) {
+          for (const inv of rawConverted) {
+            const cleanVendor = inv.vendor.trim();
+            if (!cleanVendor || inv.unitHpp <= 0 || checkSuspect(inv)) continue;
+            const vendorKey = `${existing.id}|${cleanVendor.toUpperCase()}`;
+            const prev = supplierRowsMap.get(vendorKey);
+            const invDate = inv.transDateIso ?? '';
+            const invNo = inv.invoiceNo ?? '';
+            const prevDate = prev?.invoice_date ?? '';
+            const prevNo = prev?.invoice_no ?? '';
+            if (!prev || invDate > prevDate || (invDate === prevDate && invNo >= prevNo)) {
+              supplierRowsMap.set(vendorKey, {
+                product_id: existing.id,
+                supplier_name: cleanVendor,
+                unit_price: inv.unitHpp,
+                invoice_no: invNo || null,
+                invoice_date: invDate || null,
+                notes: buildInvoiceNote(inv, false),
+                source: 'ACCURATE_API',
+              });
+            }
+          }
+        }
+
+        if (isSupplierOnly) {
+          continue;
+        }
 
         const candidateProposals: Array<{
           hpp_baru: number;
@@ -979,6 +1025,37 @@ Deno.serve(async (req) => {
             unchangedCount += 1;
           }
         }
+      }
+
+      // Simpan / perbarui matriks harga terakhir per (Produk, Supplier) dari faktur >= cutoffDate
+      const supplierRows = Array.from(supplierRowsMap.values());
+      let supplierUpsertedCount = 0;
+      for (let i = 0; i < supplierRows.length; i += 400) {
+        const chunk = supplierRows.slice(i, i + 400);
+        const { data: supRes, error: supErr } = await adminClient.rpc('upsert_product_supplier_prices', {
+          p_rows: chunk,
+        });
+        if (supErr) {
+          console.error('upsert_product_supplier_prices error:', supErr.message);
+          if (isSupplierOnly) {
+            return jsonResponse(500, { error: supErr.message });
+          }
+        } else {
+          supplierUpsertedCount += Number((supRes as { upserted_count?: number } | null)?.upserted_count ?? 0);
+        }
+      }
+
+      if (isSupplierOnly) {
+        return jsonResponse(200, {
+          success: true,
+          dbName: acc.dbName,
+          cutoffDate: cutoffIso,
+          invoicesScannedCount,
+          failedInvoiceDetailsCount,
+          upsertedCount: supplierUpsertedCount,
+          matchedProductCount: new Set(supplierRows.map((r) => r.product_id)).size,
+          supplierCount: new Set(supplierRows.map((r) => r.supplier_name.toUpperCase())).size,
+        });
       }
 
       // Perbarui nilai_satuan_accurate & nama_produk terbaru dari Barang & Jasa Accurate (tanpa mengubah HPP jual)

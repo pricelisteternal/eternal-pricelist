@@ -223,6 +223,53 @@ dialog.drawer-dialog:modal {
   vertical-align: middle;
 }
 
+@media (min-width: 640px) {
+  .supplier-matrix-table thead th.sticky-code-col {
+    position: sticky;
+    left: 0;
+    z-index: 4;
+    min-width: 112px;
+    width: 112px;
+    text-align: left;
+  }
+
+  .supplier-matrix-table tbody td.sticky-code-col {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    min-width: 112px;
+    width: 112px;
+    text-align: left;
+    background-color: var(--bg-surface);
+    border-right: 1px solid var(--border-subtle);
+  }
+
+  .supplier-matrix-table thead th.sticky-name-col {
+    position: sticky;
+    left: 112px;
+    z-index: 4;
+    min-width: 230px;
+    text-align: left;
+    border-right: 1px solid var(--border-subtle);
+  }
+
+  .supplier-matrix-table tbody th.sticky-name-col {
+    position: sticky;
+    left: 112px;
+    z-index: 2;
+    min-width: 230px;
+    text-align: left;
+    background-color: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--border-subtle);
+  }
+
+  .supplier-matrix-table tbody tr:hover td.sticky-code-col,
+  .supplier-matrix-table tbody tr:hover th.sticky-name-col {
+    background-color: #f8f8fb;
+  }
+}
+
 /* Responsive card transformation for compact mobile viewports */
 @media (max-width: 639px) {
   .table-wrapper {

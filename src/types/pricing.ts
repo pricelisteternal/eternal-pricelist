@@ -207,3 +207,26 @@ export interface AccurateWebhookLog {
   summary: string | null;
   created_at: string;
 }
+
+export interface ProductSupplierPrice {
+  id: string;
+  product_id: string;
+  supplier_key: string;
+  supplier_name: string;
+  unit_price: number;
+  invoice_no: string | null;
+  invoice_date: string | null;
+  notes: string | null;
+  source: string;
+  updated_at: string;
+}
+
+export interface AccurateSupplierSyncResult {
+  dbName: string;
+  cutoffDate: string;
+  invoicesScannedCount: number;
+  failedInvoiceDetailsCount: number;
+  upsertedCount: number;
+  matchedProductCount: number;
+  supplierCount: number;
+}

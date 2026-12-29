@@ -2,6 +2,7 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type {
   AccurateCategoryMapping,
   AccurateSecretStatus,
+  AccurateSupplierSyncResult,
   AccurateSyncPreview,
   AccurateWebhookLog,
   AppRole,
@@ -13,6 +14,7 @@ import type {
   HppChangeSource,
   PricelistPayload,
   PricelistProduct,
+  ProductSupplierPrice,
   Profile,
   QtyTier,
   RolePermissions,
@@ -109,6 +111,7 @@ interface DemoStore {
     is_active: boolean;
   }>;
   requests: HppChangeRequest[];
+  supplierPrices: ProductSupplierPrice[];
 }
 
 function createInitialDemoStore(): DemoStore {
@@ -343,6 +346,64 @@ function createInitialDemoStore(): DemoStore {
     },
   ];
 
+  const supplierPrices: ProductSupplierPrice[] = [];
+  if (products[0]) {
+    supplierPrices.push(
+      {
+        id: 'psp-1',
+        product_id: products[0].id,
+        supplier_key: 'PT NUR CIPTA ABADI',
+        supplier_name: 'PT NUR CIPTA ABADI',
+        unit_price: 410,
+        invoice_no: 'PI.2026.12.0011',
+        invoice_date: '2026-12-18',
+        notes: 'Faktur 1.000 Pcs @ Rp 410/Pcs',
+        source: 'ACCURATE_API',
+        updated_at: new Date().toISOString(),
+      },
+      {
+        id: 'psp-2',
+        product_id: products[0].id,
+        supplier_key: 'TOKO 60',
+        supplier_name: 'TOKO 60',
+        unit_price: 500,
+        invoice_no: 'PI.2026.12.0004',
+        invoice_date: '2026-12-10',
+        notes: 'Faktur 500 Pcs @ Rp 500/Pcs',
+        source: 'ACCURATE_API',
+        updated_at: new Date().toISOString(),
+      }
+    );
+  }
+  if (products[1]) {
+    supplierPrices.push(
+      {
+        id: 'psp-3',
+        product_id: products[1].id,
+        supplier_key: 'PT NUR CIPTA ABADI',
+        supplier_name: 'PT NUR CIPTA ABADI',
+        unit_price: 440,
+        invoice_no: 'PI.2026.12.0015',
+        invoice_date: '2026-12-20',
+        notes: 'Faktur 1.000 Pcs @ Rp 440/Pcs',
+        source: 'ACCURATE_API',
+        updated_at: new Date().toISOString(),
+      },
+      {
+        id: 'psp-4',
+        product_id: products[1].id,
+        supplier_key: 'CV BERKAH SINAR ABADI',
+        supplier_name: 'CV BERKAH SINAR ABADI',
+        unit_price: 450,
+        invoice_no: 'PI.2026.11.0089',
+        invoice_date: '2026-11-28',
+        notes: 'Faktur 500 Pcs @ Rp 450/Pcs',
+        source: 'ACCURATE_API',
+        updated_at: new Date().toISOString(),
+      }
+    );
+  }
+
   return {
     branches,
     appRoles,
@@ -355,6 +416,7 @@ function createInitialDemoStore(): DemoStore {
     jasaScreenRp: 60000,
     products,
     requests,
+    supplierPrices,
   };
 }
 
@@ -1642,4 +1704,72 @@ export async function fetchAccurateWebhookLogs(limit = 8): Promise<AccurateWebho
     .limit(limit);
   if (error || !data) return [];
   return data as AccurateWebhookLog[];
+}
+
+export async function fetchProductSupplierPrices(): Promise<ProductSupplierPrice[]> {
+  if (!isSupabaseConfigured || !supabase) {
+    return [...demoStore.supplierPrices];
+  }
+
+  const allRows: ProductSupplierPrice[] = [];
+  const pageSize = 1000;
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('product_supplier_prices')
+      .select(
+        'id, product_id, supplier_key, supplier_name, unit_price, invoice_no, invoice_date, notes, source, updated_at'
+      )
+      .order('invoice_date', { ascending: false, nullsFirst: false })
+      .range(from, from + pageSize - 1);
+
+    if (error) {
+      throw new Error(error.message);
+    }
+    const batch = (data ?? []) as ProductSupplierPrice[];
+    allRows.push(...batch);
+    if (batch.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return allRows;
+}
+
+export async function syncAccurateSupplierPrices(
+  cutoffDate = '2026-09-01'
+): Promise<AccurateSupplierSyncResult> {
+  if (!isSupabaseConfigured || !supabase) {
+    const uniqueProds = new Set(demoStore.supplierPrices.map((r) => r.product_id));
+    const uniqueSups = new Set(demoStore.supplierPrices.map((r) => r.supplier_key));
+    return {
+      dbName: 'Demo Preview DB',
+      cutoffDate,
+      invoicesScannedCount: 4,
+      failedInvoiceDetailsCount: 0,
+      upsertedCount: demoStore.supplierPrices.length,
+      matchedProductCount: uniqueProds.size,
+      supplierCount: uniqueSups.size,
+    };
+  }
+
+  const { data, error } = await supabase.functions.invoke('sync-accurate', {
+    body: {
+      action: 'sync_suppliers',
+      cutoffDate,
+    },
+  });
+
+  if (error) throw new Error(await extractInvokeErrorMessage(error));
+  if (data?.error) throw new Error(String(data.error));
+
+  return {
+    dbName: String(data?.dbName ?? 'Accurate Online'),
+    cutoffDate: String(data?.cutoffDate ?? cutoffDate),
+    invoicesScannedCount: Number(data?.invoicesScannedCount ?? 0),
+    failedInvoiceDetailsCount: Number(data?.failedInvoiceDetailsCount ?? 0),
+    upsertedCount: Number(data?.upsertedCount ?? 0),
+    matchedProductCount: Number(data?.matchedProductCount ?? 0),
+    supplierCount: Number(data?.supplierCount ?? 0),
+  };
 }

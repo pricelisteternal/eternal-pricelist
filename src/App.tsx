@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
+  Building2,
   CheckSquare,
   Download,
   FileSpreadsheet,
@@ -22,6 +23,7 @@ import type {
   HppChangeRequest,
   PricelistPayload,
   PricelistProduct,
+  ProductSupplierPrice,
   Profile,
 } from './types/pricing';
 import {
@@ -32,6 +34,7 @@ import {
   fetchBranches,
   fetchHppChangeRequests,
   fetchPricelist,
+  fetchProductSupplierPrices,
   fetchTeamProfiles,
   signOut,
 } from './services/pricelistService';
@@ -58,8 +61,19 @@ const AdminTeamManager = lazy(() =>
 const AdminHppBeliRecap = lazy(() =>
   import('./components/AdminHppBeliRecap').then((m) => ({ default: m.AdminHppBeliRecap }))
 );
+const AdminSupplierPrices = lazy(() =>
+  import('./components/AdminSupplierPrices').then((m) => ({ default: m.AdminSupplierPrices }))
+);
 
-type AdminTab = 'catalog' | 'products' | 'approval' | 'hpp_recap' | 'hpp' | 'margin' | 'team';
+type AdminTab =
+  | 'catalog'
+  | 'products'
+  | 'approval'
+  | 'hpp_recap'
+  | 'suppliers'
+  | 'hpp'
+  | 'margin'
+  | 'team';
 
 interface DeferredInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -115,6 +129,7 @@ export function App() {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [appRoles, setAppRoles] = useState<AppRole[]>([]);
   const [accurateMappings, setAccurateMappings] = useState<AccurateCategoryMapping[]>([]);
+  const [supplierPrices, setSupplierPrices] = useState<ProductSupplierPrice[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [preselectedProduct, setPreselectedProduct] = useState<PricelistProduct | null>(null);
@@ -172,13 +187,14 @@ export function App() {
       const canManageProducts = Boolean(perms.can_edit_hpp);
 
       if (canManageTeam) {
-        const [pricelist, reqs, team, brs, rolesList, mappingsList] = await Promise.all([
+        const [pricelist, reqs, team, brs, rolesList, mappingsList, supPrices] = await Promise.all([
           fetchPricelist(),
           fetchHppChangeRequests(),
           fetchTeamProfiles(),
           fetchBranches(),
           fetchAppRoles(),
           fetchAccurateMappings(),
+          fetchProductSupplierPrices(),
         ]);
         setPayload(pricelist);
         setRequests(reqs);
@@ -186,6 +202,7 @@ export function App() {
         setBranches(brs);
         setAppRoles(rolesList);
         setAccurateMappings(mappingsList);
+        setSupplierPrices(supPrices);
       } else if (canManageProducts) {
         const [pricelist, reqs, mappingsList] = await Promise.all([
           fetchPricelist(),
@@ -246,6 +263,7 @@ export function App() {
             setRequests([]);
             setTeamProfiles([]);
             setBranches([]);
+            setSupplierPrices([]);
           }
         }
       }
@@ -449,6 +467,7 @@ export function App() {
   if (isFullAdmin) {
     navItems.push(
       { id: 'hpp_recap', label: 'Rekap HPP Beli', icon: FileSpreadsheet },
+      { id: 'suppliers', label: 'Harga Supplier', icon: Building2 },
       { id: 'hpp', label: 'Import / Sync Accurate', icon: Upload }
     );
   }
@@ -883,6 +902,18 @@ export function App() {
 
                   {activeTab === 'hpp_recap' && isFullAdmin && (
                     <AdminHppBeliRecap payload={payload} />
+                  )}
+
+                  {activeTab === 'suppliers' && isFullAdmin && (
+                    <AdminSupplierPrices
+                      payload={payload}
+                      supplierPrices={supplierPrices}
+                      loading={loadingData}
+                      onSynced={async (msg) => {
+                        showToast(msg);
+                        await loadWorkspaceData(profile);
+                      }}
+                    />
                   )}
 
                   {activeTab === 'hpp' && isFullAdmin && (

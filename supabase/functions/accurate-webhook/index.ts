@@ -349,6 +349,64 @@ function extractInvoiceCandidates(
   return out;
 }
 
+interface SupplierPriceUpsertRow {
+  product_id: string;
+  supplier_name: string;
+  unit_price: number;
+  invoice_no: string | null;
+  invoice_date: string | null;
+  notes: string;
+  source: 'ACCURATE_API';
+}
+
+function collectSupplierPriceCandidate(
+  map: Map<string, SupplierPriceUpsertRow>,
+  productId: string,
+  candidate: {
+    unitHpp: number;
+    vendor: string;
+    invoiceNo: string;
+    transDateIso: string | null;
+    notes: string;
+    isSuspect: boolean;
+  },
+  noteSuffix = ''
+) {
+  const cleanVendor = String(candidate.vendor ?? '').trim();
+  if (!cleanVendor || candidate.unitHpp <= 0 || candidate.isSuspect) return;
+  const key = `${productId}|${cleanVendor.toUpperCase()}`;
+  const prev = map.get(key);
+  const invDate = candidate.transDateIso ?? '';
+  const invNo = candidate.invoiceNo ?? '';
+  const prevDate = prev?.invoice_date ?? '';
+  const prevNo = prev?.invoice_no ?? '';
+  if (!prev || invDate > prevDate || (invDate === prevDate && invNo >= prevNo)) {
+    map.set(key, {
+      product_id: productId,
+      supplier_name: cleanVendor,
+      unit_price: candidate.unitHpp,
+      invoice_no: invNo || null,
+      invoice_date: invDate || null,
+      notes: noteSuffix ? `${candidate.notes}${noteSuffix}` : candidate.notes,
+      source: 'ACCURATE_API',
+    });
+  }
+}
+
+async function flushSupplierPriceRows(
+  adminClient: ReturnType<typeof createClient>,
+  map: Map<string, SupplierPriceUpsertRow>
+) {
+  const rows = Array.from(map.values());
+  for (let i = 0; i < rows.length; i += 300) {
+    const chunk = rows.slice(i, i + 300);
+    const { error } = await adminClient.rpc('upsert_product_supplier_prices', { p_rows: chunk });
+    if (error) {
+      console.error('accurate-webhook upsert_product_supplier_prices error:', error.message);
+    }
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -748,6 +806,7 @@ Deno.serve(async (req) => {
         invPage += 1;
       }
 
+      const supplierMap = new Map<string, SupplierPriceUpsertRow>();
       for (let i = 0; i < allInvoices.length; i += 4) {
         const batch = allInvoices.slice(i, i + 4);
         const details = await Promise.all(
@@ -762,6 +821,7 @@ Deno.serve(async (req) => {
             if (!accItem) continue;
             const prod = prodByAccId.get(c.itemId) ?? prodByKode.get(accItem.no.trim().toUpperCase());
             if (!prod) continue;
+            collectSupplierPriceCandidate(supplierMap, prod.id, c);
             const queued = await queueHppProposal({
               product: prod,
               hppBaru: c.exactRawPerUnit,
@@ -774,6 +834,7 @@ Deno.serve(async (req) => {
           }
         }
       }
+      await flushSupplierPriceRows(adminClient, supplierMap);
 
       // Nilai Satuan (balanceUnitCost) sudah diperbarui otomatis ke kolom nilai_satuan_accurate pada produk;
       // antrean Approval Harga dari daily_sync fokus ke faktur pembelian aktual agar tidak membanjiri antrean.
@@ -882,12 +943,19 @@ Deno.serve(async (req) => {
             if (created) totalNewProducts += 1;
           }
 
+          const webhookSupplierMap = new Map<string, SupplierPriceUpsertRow>();
           const candidates = extractInvoiceCandidates(invDetail, itemMetaById);
           for (const c of candidates) {
             const accItem = itemMetaById.get(c.itemId);
             if (!accItem) continue;
             const prod = prodByAccId.get(c.itemId) ?? prodByKode.get(accItem.no.trim().toUpperCase());
             if (!prod) continue;
+            collectSupplierPriceCandidate(
+              webhookSupplierMap,
+              prod.id,
+              { ...c, invoiceNo: c.invoiceNo || invNo },
+              ' • Webhook Accurate'
+            );
             const queued = await queueHppProposal({
               product: prod,
               hppBaru: c.exactRawPerUnit,
@@ -898,6 +966,7 @@ Deno.serve(async (req) => {
             });
             if (queued) totalQueued += 1;
           }
+          await flushSupplierPriceRows(adminClient, webhookSupplierMap);
         }
       } else if (rawType === 'ITEM' || rawType.includes('BARANG')) {
         for (const row of dataItems) {
