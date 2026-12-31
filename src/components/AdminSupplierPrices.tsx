@@ -10,12 +10,18 @@ import {
   TrendingDown,
   X,
 } from 'lucide-react';
-import type { PricelistPayload, PricelistProduct, ProductSupplierPrice } from '../types/pricing';
+import type {
+  PricelistPayload,
+  PricelistProduct,
+  ProductSupplierPrice,
+  PurchasingStockWorkspace,
+} from '../types/pricing';
 import { syncAccurateSupplierPricesChunked } from '../services/pricelistService';
 import { formatNumber } from '../utils/pricing';
 
 interface AdminSupplierPricesProps {
-  payload: PricelistPayload;
+  payload?: PricelistPayload | null;
+  stockWorkspace?: PurchasingStockWorkspace | null;
   supplierPrices: ProductSupplierPrice[];
   loading?: boolean;
   onSynced: (message: string) => Promise<void> | void;
@@ -170,7 +176,8 @@ function parseSupplierNote(notes: string | null | undefined, unitPrice: number):
  * across suppliers per product (ranking cheapest-to-expensive with price spread analytics).
  */
 export function AdminSupplierPrices({
-  payload,
+  payload = null,
+  stockWorkspace = null,
   supplierPrices,
   loading = false,
   onSynced,
@@ -236,9 +243,36 @@ export function AdminSupplierPrices({
     return { byProduct: prodMap, allSuppliers: sortedSuppliers };
   }, [supplierPrices]);
 
-  const activeProducts = useMemo(
-    () => payload.products.filter((p) => p.is_active),
-    [payload.products]
+  const activeProducts = useMemo<PricelistProduct[]>(() => {
+    if (payload?.products) {
+      return payload.products.filter((p) => p.is_active);
+    }
+    if (stockWorkspace?.items) {
+      return stockWorkspace.items.map(
+        (item): PricelistProduct => ({
+          id: item.product_id,
+          kode_barang: item.kode_barang,
+          nama_produk: item.nama_produk,
+          category_id: item.category_id,
+          category_name: item.category_name,
+          satuan: item.satuan,
+          is_active: true,
+          hpp_beli: null,
+          nilai_satuan_accurate: null,
+          penyesuaian_pasar_rp: null,
+          ongkir_override_rp: null,
+          ongkir_efektif_rp: null,
+          hpp_efektif: null,
+          tiers: [],
+        })
+      );
+    }
+    return [];
+  }, [payload?.products, stockWorkspace?.items]);
+
+  const categoriesList = useMemo(
+    () => payload?.categories ?? stockWorkspace?.categories ?? [],
+    [payload?.categories, stockWorkspace?.categories]
   );
 
   // Build per-product comparison summaries (cheapest, most expensive, spread Rp & %)
@@ -877,7 +911,7 @@ export function AdminSupplierPrices({
             >
               Semua Kategori
             </button>
-            {payload.categories.map((cat) => (
+            {categoriesList.map((cat) => (
               <button
                 key={cat.id}
                 type="button"

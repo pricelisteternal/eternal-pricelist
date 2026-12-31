@@ -844,7 +844,7 @@ describe('Role-based access control & approval workflow', () => {
     });
   }, 15000);
 
-  it('hides Harga Supplier sub-menu from KEPALA_PENJUALAN and SALES', async () => {
+  it('hides Harga Supplier and Sub Pembelian from SALES and CRM, and exposes read-only stock tabs to KEPALA_PENJUALAN', async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -856,6 +856,16 @@ describe('Role-based access control & approval workflow', () => {
       expect(screen.getByRole('heading', { name: /Kepala Penjualan — Pricelist & HPP/i })).toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: /Harga Supplier/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Setting Min Stok & Gerak/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Analisa 6 Bln & Rumus/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Notifikasi stok menipis Sub Pembelian/i)).not.toBeInTheDocument();
+
+    // Kepala Penjualan CAN inspect Sub Pembelian stock views in strictly read-only mode
+    await user.click(screen.getByRole('button', { name: /Monitoring Stok & Belanja/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Mode Lihat Saja · Kepala Penjualan/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: /Atur Min/i })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Keluar/i }));
 
@@ -867,5 +877,56 @@ describe('Role-based access control & approval workflow', () => {
       expect(screen.getByRole('heading', { name: /Pricelist SALES/i })).toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: /Harga Supplier/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Monitoring Stok & Belanja/i })).not.toBeInTheDocument();
+  }, 15000);
+
+  it('isolates PEMBELIAN role to SUB PEMBELIAN workspace with dot-formatted min-stock editing & zero HPP access', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(await screen.findByLabelText(/Username atau Email/i), 'pembelian');
+    await user.type(screen.getByLabelText(/^Password$/i), '123456');
+    await user.click(screen.getByRole('button', { name: /^Masuk$/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /Monitoring Stok & Saran Belanja/i })
+      ).toBeInTheDocument();
+    });
+
+    // Zero pricelist / margin / approval / team exposure
+    expect(screen.queryByRole('button', { name: /Master Pricelist/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Setting Margin/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Approval Harga/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Kelola Tim/i })).not.toBeInTheDocument();
+
+    // Sees Sub Pembelian banner + menus including Harga Supplier
+    expect(screen.getByLabelText(/Notifikasi stok menipis Sub Pembelian/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Peluang Transfer Gudang/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Setting Min Stok & Gerak/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Analisa 6 Bln & Rumus/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Laporan Stok & Rekap/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Harga Supplier/i })).toBeInTheDocument();
+
+    // Open Min Stock edit dialog and verify thousand dot separator formatting
+    const aturBtns = screen.getAllByRole('button', { name: /Atur Min/i });
+    await user.click(aturBtns[0]);
+    const jogjaInput = await screen.findByLabelText(/Minimum Stok Jogja \(Pcs\)/i);
+    await user.clear(jogjaInput);
+    await user.type(jogjaInput, '15000');
+    expect(jogjaInput).toHaveValue('15.000');
+
+    await user.click(screen.getByRole('button', { name: /Simpan Pengaturan/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Pengaturan stok .* disimpan\./i)).toBeInTheDocument();
+    });
+
+    // Check Harga Supplier works for PEMBELIAN even without payload/pricelist
+    await user.click(screen.getByRole('button', { name: /Harga Supplier/i }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /Harga Supplier \(Faktur Terakhir Accurate\)/i })
+      ).toBeInTheDocument();
+    });
   }, 15000);
 });

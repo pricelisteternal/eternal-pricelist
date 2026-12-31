@@ -411,6 +411,80 @@ async function flushSupplierPriceRows(
   return upserted;
 }
 
+async function syncWarehouseStocksForDb(
+  acc: { get: (pathAndQuery: string) => Promise<Record<string, unknown>> },
+  adminClient: ReturnType<typeof createClient>
+): Promise<number> {
+  const fetchWhStock = async (whName: string) => {
+    const byId = new Map<number, number>();
+    const byNo = new Map<string, number>();
+    let p = 1;
+    while (p <= 30) {
+      const res = await acc.get(
+        `/item/list-stock.do?warehouseName=${encodeURIComponent(whName)}&sp.page=${p}&sp.pageSize=100`
+      );
+      const rows = (res.d ?? []) as Array<{ id?: number; no?: string; quantity?: number }>;
+      if (rows.length === 0) break;
+      for (const r of rows) {
+        const q = Number(r.quantity ?? 0) || 0;
+        if (r.id) byId.set(Number(r.id), q);
+        if (r.no) byNo.set(String(r.no).trim().toUpperCase(), q);
+      }
+      const pc = Number((res.sp as { pageCount?: number } | undefined)?.pageCount ?? 1);
+      if (p >= pc) break;
+      p += 1;
+    }
+    return { byId, byNo };
+  };
+
+  const [jMap, sMap, tMap] = await Promise.all([
+    fetchWhStock('Gudang Yogyakarta'),
+    fetchWhStock('Gudang Semarang'),
+    fetchWhStock('Transit (AOL System)').catch(() => ({
+      byId: new Map<number, number>(),
+      byNo: new Map<string, number>(),
+    })),
+  ]);
+
+  const { data: activeProds } = await adminClient
+    .from('products')
+    .select('id, kode_barang, konversi_satuan, accurate_item_id')
+    .eq('is_active', true);
+
+  const stockRows: Array<Record<string, unknown>> = [];
+  for (const p of activeProds ?? []) {
+    const accId = Number(p.accurate_item_id ?? 0);
+    const kodeKey = String(p.kode_barang ?? '').trim().toUpperCase();
+    const conv = Number(p.konversi_satuan ?? 1) || 1;
+    const jQ = (accId > 0 ? jMap.byId.get(accId) : undefined) ?? jMap.byNo.get(kodeKey);
+    const sQ = (accId > 0 ? sMap.byId.get(accId) : undefined) ?? sMap.byNo.get(kodeKey);
+    const tQ = (accId > 0 ? tMap.byId.get(accId) : undefined) ?? tMap.byNo.get(kodeKey) ?? 0;
+    if (jQ === undefined && sQ === undefined) continue;
+    const jogjaStock = Math.round(((jQ ?? 0) / conv) * 100) / 100;
+    const semarangStock = Math.round(((sQ ?? 0) / conv) * 100) / 100;
+    const transitStock = Math.round((tQ / conv) * 100) / 100;
+    const totalStock = Math.round((jogjaStock + semarangStock) * 100) / 100;
+    stockRows.push({
+      product_id: p.id,
+      jogja_stock: jogjaStock,
+      semarang_stock: semarangStock,
+      transit_stock: transitStock,
+      total_stock: totalStock,
+      available_to_sell: totalStock,
+    });
+  }
+
+  let stockUpsertedCount = 0;
+  for (let i = 0; i < stockRows.length; i += 400) {
+    const chunk = stockRows.slice(i, i + 400);
+    const { data: stRes } = await adminClient.rpc('upsert_product_warehouse_stocks', {
+      p_rows: chunk,
+    });
+    stockUpsertedCount += Number((stRes as { upserted_count?: number } | null)?.upserted_count ?? 0);
+  }
+  return stockUpsertedCount;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -874,9 +948,17 @@ Deno.serve(async (req) => {
       }
       const supplierUpsertedCount = await flushSupplierPriceRows(adminClient, supplierMap);
 
+      // Sinkronkan juga stok gudang Jogja, Semarang & Transit secara otomatis (~1-2 detik)
+      let stockUpsertedCount = 0;
+      try {
+        stockUpsertedCount = await syncWarehouseStocksForDb(acc, adminClient);
+      } catch (stockErr) {
+        console.error('accurate-webhook stock sync warning:', stockErr);
+      }
+
       const summary = isAutoPoll
-        ? `Auto-sync berkala (${allInvoices.length} faktur sejak ${cutoffIso}): ${queuedCount} antrean HPP, ${supplierUpsertedCount} harga supplier, ${newProductsCount} produk baru.`
-        : `Jadwal cadangan harian (${allInvoices.length} faktur sejak ${cutoffIso}): ${queuedCount} antrean HPP baru, ${supplierUpsertedCount} harga supplier, ${newProductsCount} produk baru.`;
+        ? `Auto-sync berkala (${allInvoices.length} faktur sejak ${cutoffIso}): ${queuedCount} antrean HPP, ${supplierUpsertedCount} harga supplier, ${stockUpsertedCount} stok gudang, ${newProductsCount} produk baru.`
+        : `Jadwal cadangan harian (${allInvoices.length} faktur sejak ${cutoffIso}): ${queuedCount} antrean HPP baru, ${supplierUpsertedCount} harga supplier, ${stockUpsertedCount} stok gudang, ${newProductsCount} produk baru.`;
 
       let logError: string | null = null;
       if (!isAutoPoll || queuedCount > 0 || newProductsCount > 0 || supplierUpsertedCount > 0) {
@@ -897,6 +979,7 @@ Deno.serve(async (req) => {
         invoicesScanned: allInvoices.length,
         queuedCount,
         supplierUpsertedCount,
+        stockUpsertedCount,
         newProductsCount,
         logInserted: logError === null,
         logError,
@@ -1052,6 +1135,21 @@ Deno.serve(async (req) => {
             }
           }
         }
+      } else if (
+        rawType.includes('STOCK') ||
+        rawType.includes('STOK') ||
+        rawType.includes('MUTASI') ||
+        rawType.includes('TRANSFER') ||
+        rawType.includes('PEMINDAHAN') ||
+        rawType.includes('ADJUSTMENT') ||
+        rawType.includes('PENYESUAIAN') ||
+        rawType.includes('DELIVERY') ||
+        rawType.includes('PENGIRIMAN') ||
+        rawType.includes('RECEIVE') ||
+        rawType.includes('PENERIMAAN')
+      ) {
+        const refreshedCount = await syncWarehouseStocksForDb(acc, adminClient).catch(() => 0);
+        processedRefs.push(`${rawType}:${refreshedCount}`);
       }
     }
 

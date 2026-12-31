@@ -9,6 +9,9 @@ export interface RolePermissions {
   can_view_sales_price: boolean;
   can_manage_margins: boolean;
   can_manage_team: boolean;
+  can_view_stock?: boolean;
+  can_manage_stock?: boolean;
+  can_view_supplier_prices?: boolean;
 }
 
 export interface AppRole extends RolePermissions {
@@ -229,4 +232,80 @@ export interface AccurateSupplierSyncResult {
   upsertedCount: number;
   matchedProductCount: number;
   supplierCount: number;
+}
+
+export type StockMoveType = 'SUPER_FAST' | 'FAST' | 'SLOW_MONTHLY' | 'DEAD_STOCK' | 'UNSET';
+export type StockApplyMode = 'OPTIONAL' | 'AUTO_UNLOCKED';
+
+export interface PurchasingSettings {
+  analysis_months: 3 | 6 | 12;
+  super_fast_monthly_min: number;
+  fast_monthly_min: number;
+  dead_stock_days: number;
+  target_buffer_days: number;
+  apply_mode: StockApplyMode;
+  last_stock_sync_at: string | null;
+  last_analytics_sync_at: string | null;
+}
+
+export interface ProductStockProfile {
+  product_id: string;
+  kode_barang: string;
+  nama_produk: string;
+  category_id: string;
+  category_name: string;
+  satuan: string;
+  jogja_stock: number;
+  semarang_stock: number;
+  transit_stock: number;
+  total_stock: number;
+  available_to_sell: number;
+  jogja_min_stock: number;
+  semarang_min_stock: number;
+  move_type: StockMoveType;
+  locked_manual: boolean;
+  period_months: number;
+  period_start_date: string | null;
+  period_end_date: string | null;
+  qty_in_period: number;
+  qty_out_raw_period: number;
+  transfer_out_period: number;
+  net_out_period: number;
+  avg_monthly_out: number;
+  jogja_out_monthly: number;
+  semarang_out_monthly: number;
+  active_months_count: number;
+  days_since_last_out: number | null;
+  recommended_move_type: StockMoveType;
+  recommended_jogja_min: number;
+  recommended_semarang_min: number;
+  stock_synced_at: string | null;
+  analytics_synced_at: string | null;
+  best_supplier_name: string | null;
+  best_supplier_price: number | null;
+  best_supplier_date: string | null;
+  best_supplier_invoice: string | null;
+  supplier_count: number;
+}
+
+export interface PurchasingStockWorkspace {
+  can_manage_stock: boolean;
+  can_view_supplier_prices: boolean;
+  settings: PurchasingSettings;
+  categories: Array<{ id: string; name: string; sort_order: number }>;
+  items: ProductStockProfile[];
+}
+
+export interface StockSyncResult {
+  dbName: string;
+  upsertedCount: number;
+  totalProducts: number;
+}
+
+export interface StockAnalyticsSyncResult {
+  dbName: string;
+  months: number;
+  totalProducts: number;
+  processedCount: number;
+  upsertedCount: number;
 }

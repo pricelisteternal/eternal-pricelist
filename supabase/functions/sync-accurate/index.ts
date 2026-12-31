@@ -129,6 +129,7 @@ function formatRpLabel(value: number): string {
 interface AccurateClient {
   dbName: string;
   get: (pathAndQuery: string) => Promise<Record<string, unknown>>;
+  getAccount: (pathAndQuery: string) => Promise<Record<string, unknown>>;
 }
 
 async function getAccurateAccessToken(): Promise<string> {
@@ -206,6 +207,20 @@ async function connectAccurate(): Promise<AccurateClient> {
           });
         }, context);
       },
+      getAccount: async (pathAndQuery: string) => {
+        const context = pathAndQuery.split('?')[0];
+        return fetchAccurateWithRetry(async () => {
+          const reqTs = new Date().toISOString();
+          const reqSig = await signAccurateTimestamp(reqTs, signatureSecret);
+          return fetch(`https://account.accurate.id/api${pathAndQuery}`, {
+            headers: {
+              Authorization: `Bearer ${apiToken}`,
+              'X-Api-Timestamp': reqTs,
+              'X-Api-Signature': reqSig,
+            },
+          });
+        }, context);
+      },
     };
   }
 
@@ -253,6 +268,18 @@ async function connectAccurate(): Promise<AccurateClient> {
         context
       );
     },
+    getAccount: async (pathAndQuery: string) => {
+      const context = pathAndQuery.split('?')[0];
+      return fetchAccurateWithRetry(
+        () =>
+          fetch(`https://account.accurate.id/api${pathAndQuery}`, {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+            },
+          }),
+        context
+      );
+    },
   };
 }
 
@@ -287,40 +314,57 @@ Deno.serve(async (req) => {
       return jsonResponse(401, { error: 'Authorization header diperlukan.' });
     }
 
-    const callerClient = createClient(supabaseUrl, anonKey, {
-      global: { headers: { Authorization: authHeader } },
-    });
-    const { data: callerAuth, error: callerErr } = await callerClient.auth.getUser();
-    if (callerErr || !callerAuth.user) {
-      return jsonResponse(401, { error: 'Sesi tidak valid atau sudah kedaluwarsa.' });
-    }
-
     const adminClient = createClient(supabaseUrl, serviceRoleKey);
-    const { data: callerProfile } = await adminClient
-      .from('profiles')
-      .select('id, role, is_active')
-      .eq('id', callerAuth.user.id)
-      .single();
-
     const payload = await req.json();
     const action = String(payload.action ?? 'status');
+    const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
+    let isServiceCaller = Boolean(bearerToken && bearerToken === serviceRoleKey);
+    let callerUserId: string | null = null;
 
-    if (!callerProfile || !callerProfile.is_active) {
-      return jsonResponse(403, { error: 'Akun tidak aktif.' });
-    }
+    if (!isServiceCaller && bearerToken) {
+      const callerClient = createClient(supabaseUrl, anonKey, {
+        global: { headers: { Authorization: authHeader } },
+      });
+      const { data: callerAuth, error: callerErr } = await callerClient.auth.getUser();
+      if (!callerErr && callerAuth.user) {
+        callerUserId = callerAuth.user.id;
+        const { data: callerProfile } = await adminClient
+          .from('profiles')
+          .select('id, role, is_active')
+          .eq('id', callerAuth.user.id)
+          .single();
 
-    let canSyncCategories = callerProfile.role === 'ADMINISTRATOR';
-    if (!canSyncCategories && action === 'sync_categories') {
-      const { data: rolePerm } = await adminClient
-        .from('app_roles')
-        .select('can_edit_hpp')
-        .eq('code', callerProfile.role)
-        .maybeSingle();
-      canSyncCategories = Boolean(rolePerm?.can_edit_hpp);
-    }
+        if (!callerProfile || !callerProfile.is_active) {
+          return jsonResponse(403, { error: 'Akun tidak aktif.' });
+        }
 
-    if (callerProfile.role !== 'ADMINISTRATOR' && !(action === 'sync_categories' && canSyncCategories)) {
-      return jsonResponse(403, { error: 'Hanya Administrator aktif yang dapat mengakses Sync Accurate.' });
+        const isAdminRole = callerProfile.role === 'ADMINISTRATOR';
+        if (!isAdminRole) {
+          const { data: rolePerm } = await adminClient
+            .from('app_roles')
+            .select('can_edit_hpp, can_manage_stock, can_view_supplier_prices')
+            .eq('code', callerProfile.role)
+            .maybeSingle();
+
+          const allowed =
+            (action === 'sync_categories' && Boolean(rolePerm?.can_edit_hpp)) ||
+            ((action === 'sync_stocks' || action === 'sync_stock_analytics') && Boolean(rolePerm?.can_manage_stock)) ||
+            (action === 'sync_suppliers' && Boolean(rolePerm?.can_view_supplier_prices || rolePerm?.can_manage_stock));
+
+          if (!allowed) {
+            return jsonResponse(403, { error: 'Akses Sync Accurate dibatasi untuk Administrator atau Tim Pembelian.' });
+          }
+        }
+      } else {
+        const probeClient = createClient(supabaseUrl, bearerToken);
+        const { error: adminProbeErr } = await probeClient.auth.admin.listUsers({ page: 1, perPage: 1 });
+        if (adminProbeErr) {
+          return jsonResponse(401, { error: 'Sesi tidak valid atau sudah kedaluwarsa.' });
+        }
+        isServiceCaller = true;
+      }
+    } else if (!bearerToken) {
+      return jsonResponse(401, { error: 'Authorization header diperlukan.' });
     }
 
     if (action === 'status') {
@@ -463,6 +507,75 @@ Deno.serve(async (req) => {
         },
         totalInvoicesScannedSample: invRows.length,
         matchingLines,
+      });
+    }
+
+    if (action === 'inspect_stock_sample') {
+      const targetCode = String(payload.kodeBarang ?? '100032').trim().toUpperCase();
+      const fromIso = String(payload.fromDate ?? '2026-07-01');
+      const toIso = String(payload.toDate ?? '2026-12-31');
+      const fromFmt = formatAccurateDate(fromIso);
+      const toFmt = formatAccurateDate(toIso);
+
+      const safeCall = async (fn: () => Promise<Record<string, unknown>>) => {
+        try {
+          return await fn();
+        } catch (err) {
+          return { _error: err instanceof Error ? err.message : String(err) };
+        }
+      };
+
+      const [approvedScopes, warehouses, itemListRes, listStockRes, getStockRes, mutationSummaryRes, salesInvRes, deliveryOrderRes, itemTransferRes, itemAdjustRes] =
+        await Promise.all([
+          safeCall(() => acc.getAccount('/approved-scope.do')),
+          safeCall(() => acc.get('/warehouse/list.do?fields=id,name&sp.page=1&sp.pageSize=30')),
+          safeCall(() =>
+            acc.get(
+              `/item/list.do?fields=id,no,name,availableToSell,quantity&filter.keywords.op=EQUAL&filter.keywords.val=${encodeURIComponent(targetCode)}&sp.page=1&sp.pageSize=10`
+            )
+          ),
+          safeCall(() => acc.get('/item/list-stock.do?sp.page=1&sp.pageSize=10')),
+          safeCall(() => acc.get(`/item/get-stock.do?no=${encodeURIComponent(targetCode)}`)),
+          safeCall(() =>
+            acc.get(
+              `/report/stock-mutation-summary.do?itemNo=${encodeURIComponent(targetCode)}&filter.fromDate=${encodeURIComponent(fromFmt)}&filter.toDate=${encodeURIComponent(toFmt)}`
+            )
+          ),
+          safeCall(() => acc.get('/sales-invoice/list.do?fields=id,number,transDate&sp.page=1&sp.pageSize=3')),
+          safeCall(() => acc.get('/delivery-order/list.do?fields=id,number,transDate&sp.page=1&sp.pageSize=3')),
+          safeCall(() => acc.get('/item-transfer/list.do?fields=id,number,transDate&sp.page=1&sp.pageSize=3')),
+          safeCall(() => acc.get('/item-adjustment/list.do?fields=id,number,transDate&sp.page=1&sp.pageSize=3')),
+        ]);
+
+      const matchedItems = ((itemListRes as { d?: Array<Record<string, unknown>> })?.d ?? []).filter(
+        (it) => String(it.no ?? '').trim().toUpperCase() === targetCode
+      );
+      const itemId = Number(matchedItems[0]?.id ?? 0);
+      const itemDetail =
+        itemId > 0 ? await safeCall(() => acc.get(`/item/detail.do?id=${itemId}`)) : null;
+
+      return jsonResponse(200, {
+        success: true,
+        dbName: acc.dbName,
+        targetCode,
+        approvedScopes,
+        warehouses,
+        itemSummary: matchedItems[0] ?? null,
+        itemDetailWarehouses: (itemDetail as { d?: Record<string, unknown> } | null)?.d?.detailWarehouseData ?? null,
+        getStockRes,
+        listStockSampleCount: Array.isArray((listStockRes as { d?: unknown[] })?.d)
+          ? (listStockRes as { d: unknown[] }).d.length
+          : listStockRes,
+        listStockFirst2: Array.isArray((listStockRes as { d?: unknown[] })?.d)
+          ? (listStockRes as { d: unknown[] }).d.slice(0, 2)
+          : null,
+        stockMutationSummary: mutationSummaryRes,
+        scopeProbes: {
+          salesInvoice: salesInvRes,
+          deliveryOrder: deliveryOrderRes,
+          itemTransfer: itemTransferRes,
+          itemAdjustment: itemAdjustRes,
+        },
       });
     }
 
@@ -1138,7 +1251,7 @@ Deno.serve(async (req) => {
             hpp_lama: Number(hc.hpp_lama ?? 0),
             hpp_baru: Math.max(0, Number(hc.hpp_baru ?? 0)),
             status: 'PENDING',
-            requested_by: callerProfile.id,
+            requested_by: callerUserId,
             notes: hc.notes ? String(hc.notes) : 'Tarikan otomatis Accurate Online API',
           };
         })
@@ -1162,6 +1275,392 @@ Deno.serve(async (req) => {
         insertedProducts: newProducts.length,
         queuedApprovals: resolvedReqRows.length,
         deactivatedCount: deactivatedIds.length,
+      });
+    }
+
+    if (action === 'sync_stocks') {
+      const { data: dbProducts, error: prodErr } = await adminClient
+        .from('products')
+        .select('id, kode_barang, konversi_satuan, accurate_item_id, is_active')
+        .eq('is_active', true);
+      if (prodErr) return jsonResponse(400, { error: prodErr.message });
+
+      const pullWarehouseStockMap = async (warehouseName: string): Promise<Map<number, { qty: number; byNo: Map<string, number> }>> => {
+        const byId = new Map<number, number>();
+        const byNo = new Map<string, number>();
+        let page = 1;
+        while (page <= 30) {
+          const res = await acc.get(
+            `/item/list-stock.do?warehouseName=${encodeURIComponent(warehouseName)}&sp.page=${page}&sp.pageSize=100`
+          );
+          const rows = (res.d ?? []) as Array<{ id?: number; no?: string; quantity?: number }>;
+          if (rows.length === 0) break;
+          for (const r of rows) {
+            const q = Number(r.quantity ?? 0);
+            if (r.id) byId.set(Number(r.id), Number.isFinite(q) ? q : 0);
+            if (r.no) byNo.set(String(r.no).trim().toUpperCase(), Number.isFinite(q) ? q : 0);
+          }
+          const pageCount = Number((res.sp as { pageCount?: number } | undefined)?.pageCount ?? 1);
+          if (page >= pageCount) break;
+          page += 1;
+        }
+        return new Map([[0, { qty: 0, byNo }], ...Array.from(byId.entries()).map(([id, qty]) => [id, { qty, byNo }] as const)]);
+      };
+
+      const fetchStockForWh = async (whName: string) => {
+        const byId = new Map<number, number>();
+        const byNo = new Map<string, number>();
+        let page = 1;
+        while (page <= 30) {
+          const res = await acc.get(
+            `/item/list-stock.do?warehouseName=${encodeURIComponent(whName)}&sp.page=${page}&sp.pageSize=100`
+          );
+          const rows = (res.d ?? []) as Array<{ id?: number; no?: string; quantity?: number }>;
+          if (rows.length === 0) break;
+          for (const r of rows) {
+            const q = Number(r.quantity ?? 0);
+            const cleanQ = Number.isFinite(q) ? q : 0;
+            if (r.id) byId.set(Number(r.id), cleanQ);
+            if (r.no) byNo.set(String(r.no).trim().toUpperCase(), cleanQ);
+          }
+          const pageCount = Number((res.sp as { pageCount?: number } | undefined)?.pageCount ?? 1);
+          if (page >= pageCount) break;
+          page += 1;
+        }
+        return { byId, byNo };
+      };
+
+      const fetchAvailableItems = async () => {
+        const byId = new Map<number, { quantity: number; availableToSell: number }>();
+        const byNo = new Map<string, { quantity: number; availableToSell: number }>();
+        let page = 1;
+        while (page <= 30) {
+          const res = await acc.get(
+            `/item/list.do?fields=id,no,quantity,availableToSell&filter.suspended=false&filter.itemType=INVENTORY&sp.page=${page}&sp.pageSize=100`
+          );
+          const rows = (res.d ?? []) as Array<{ id?: number; no?: string; quantity?: number; availableToSell?: number }>;
+          if (rows.length === 0) break;
+          for (const r of rows) {
+            const obj = {
+              quantity: Number(r.quantity ?? 0) || 0,
+              availableToSell: Number(r.availableToSell ?? r.quantity ?? 0) || 0,
+            };
+            if (r.id) byId.set(Number(r.id), obj);
+            if (r.no) byNo.set(String(r.no).trim().toUpperCase(), obj);
+          }
+          const pageCount = Number((res.sp as { pageCount?: number } | undefined)?.pageCount ?? 1);
+          if (page >= pageCount) break;
+          page += 1;
+        }
+        return { byId, byNo };
+      };
+
+      // Avoid unused helper warning
+      void pullWarehouseStockMap;
+
+      const [jogjaMap, smgMap, transitMap, availMap] = await Promise.all([
+        fetchStockForWh('Gudang Yogyakarta'),
+        fetchStockForWh('Gudang Semarang'),
+        fetchStockForWh('Transit (AOL System)').catch(() => ({ byId: new Map<number, number>(), byNo: new Map<string, number>() })),
+        fetchAvailableItems(),
+      ]);
+
+      const rowsToUpsert: Array<Record<string, unknown>> = [];
+      for (const p of dbProducts ?? []) {
+        const accId = Number(p.accurate_item_id ?? 0);
+        const kodeKey = String(p.kode_barang ?? '').trim().toUpperCase();
+        const conv = Number(p.konversi_satuan ?? 1) || 1;
+
+        const jQty = (accId > 0 ? jogjaMap.byId.get(accId) : undefined) ?? jogjaMap.byNo.get(kodeKey);
+        const sQty = (accId > 0 ? smgMap.byId.get(accId) : undefined) ?? smgMap.byNo.get(kodeKey);
+        const tQty = (accId > 0 ? transitMap.byId.get(accId) : undefined) ?? transitMap.byNo.get(kodeKey) ?? 0;
+        const av = (accId > 0 ? availMap.byId.get(accId) : undefined) ?? availMap.byNo.get(kodeKey);
+
+        if (jQty === undefined && sQty === undefined && !av) continue;
+
+        const jogjaStock = roundHpp2((jQty ?? 0) / conv);
+        const smgStock = roundHpp2((sQty ?? 0) / conv);
+        const transitStock = roundHpp2(tQty / conv);
+        const totalStock = roundHpp2(jogjaStock + smgStock);
+        const availableToSell = roundHpp2((av?.availableToSell ?? totalStock) / conv);
+
+        rowsToUpsert.push({
+          product_id: p.id,
+          jogja_stock: jogjaStock,
+          semarang_stock: smgStock,
+          transit_stock: transitStock,
+          total_stock: totalStock,
+          available_to_sell: availableToSell,
+        });
+      }
+
+      let upsertedCount = 0;
+      for (let i = 0; i < rowsToUpsert.length; i += 400) {
+        const chunk = rowsToUpsert.slice(i, i + 400);
+        const { data: rpcRes, error: rpcErr } = await adminClient.rpc('upsert_product_warehouse_stocks', {
+          p_rows: chunk,
+        });
+        if (rpcErr) return jsonResponse(400, { error: rpcErr.message });
+        upsertedCount += Number((rpcRes as { upserted_count?: number } | null)?.upserted_count ?? 0);
+      }
+
+      return jsonResponse(200, {
+        success: true,
+        dbName: acc.dbName,
+        upsertedCount,
+        totalProducts: (dbProducts ?? []).length,
+      });
+    }
+
+    if (action === 'sync_stock_analytics') {
+      const offset = Math.max(0, Number(payload.offset ?? 0) || 0);
+      const limit = Math.min(60, Math.max(10, Number(payload.limit ?? 35) || 35));
+
+      const [{ data: settingsRow }, { data: dbProducts, error: prodErr }] = await Promise.all([
+        adminClient.from('purchasing_settings').select('*').eq('id', 1).maybeSingle(),
+        adminClient
+          .from('products')
+          .select('id, kode_barang, konversi_satuan, accurate_item_id')
+          .eq('is_active', true)
+          .order('kode_barang'),
+      ]);
+
+      if (prodErr) return jsonResponse(400, { error: prodErr.message });
+
+      const months = [3, 6, 12].includes(Number(payload.months ?? settingsRow?.analysis_months))
+        ? Number(payload.months ?? settingsRow?.analysis_months)
+        : 6;
+      const superFastMin = Number(settingsRow?.super_fast_monthly_min ?? 70000);
+      const fastMin = Number(settingsRow?.fast_monthly_min ?? 20000);
+      const deadDays = Number(settingsRow?.dead_stock_days ?? 90);
+      const bufferDays = Number(settingsRow?.target_buffer_days ?? 15);
+      const applyUnlocked = String(settingsRow?.apply_mode ?? 'OPTIONAL') === 'AUTO_UNLOCKED';
+
+      const endIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+      const endMs = Date.parse(`${endIso}T00:00:00Z`);
+      const dayMs = 86_400_000;
+      const startMs = endMs - (months * 30 - 1) * dayMs;
+      const startIso = new Date(startMs).toISOString().slice(0, 10);
+
+      // Build monthly windows (30 days each <= 90-day Accurate cap) and 85-day Jogja windows
+      const monthWindows: Array<{ fromFmt: string; toFmt: string; daysAgoEnd: number }> = [];
+      for (let m = 0; m < months; m += 1) {
+        const wEndMs = endMs - m * 30 * dayMs;
+        const wStartMs = Math.max(startMs, wEndMs - 29 * dayMs);
+        monthWindows.push({
+          fromFmt: formatAccurateDate(new Date(wStartMs).toISOString().slice(0, 10)),
+          toFmt: formatAccurateDate(new Date(wEndMs).toISOString().slice(0, 10)),
+          daysAgoEnd: m * 30,
+        });
+      }
+
+      const jogjaWindows: Array<{ fromFmt: string; toFmt: string }> = [];
+      let curS = startMs;
+      while (curS <= endMs) {
+        const curE = Math.min(endMs, curS + 84 * dayMs);
+        jogjaWindows.push({
+          fromFmt: formatAccurateDate(new Date(curS).toISOString().slice(0, 10)),
+          toFmt: formatAccurateDate(new Date(curE).toISOString().slice(0, 10)),
+        });
+        curS = curE + dayMs;
+      }
+
+      // Compute or reuse inter-warehouse transfers so transfer-out is not double-counted as customer demand
+      let transferByItemNo: Record<string, { total: number; jogja: number }> =
+        (payload.transferMap && typeof payload.transferMap === 'object'
+          ? (payload.transferMap as Record<string, { total: number; jogja: number }>)
+          : null) ?? {};
+
+      if (offset === 0 && !payload.transferMap) {
+        transferByItemNo = {};
+        const startFmt = formatAccurateDate(startIso);
+        const transferIds: number[] = [];
+        let tp = 1;
+        while (tp <= 10) {
+          const tList = await acc
+            .get(
+              `/item-transfer/list.do?fields=id,transDate,warehouse&filter.transDate.op=GREATER_EQUAL_THAN&filter.transDate.val=${encodeURIComponent(startFmt)}&sp.sort=transDate|desc&sp.page=${tp}&sp.pageSize=100`
+            )
+            .catch(() => null);
+          const rows = ((tList as { d?: Array<{ id?: number; transDate?: string }> } | null)?.d ?? []);
+          if (rows.length === 0) break;
+          let hitOld = false;
+          for (const r of rows) {
+            const iso = parseAccurateDateToIso(r.transDate);
+            if (iso && iso < startIso) {
+              hitOld = true;
+              continue;
+            }
+            if (r.id) transferIds.push(Number(r.id));
+          }
+          if (hitOld) break;
+          const pc = Number(((tList as { sp?: { pageCount?: number } } | null)?.sp)?.pageCount ?? 1);
+          if (tp >= pc) break;
+          tp += 1;
+        }
+
+        for (let i = 0; i < transferIds.length; i += 6) {
+          const batch = transferIds.slice(i, i + 6);
+          const dets = await Promise.all(
+            batch.map((id) => acc.get(`/item-transfer/detail.do?id=${id}`).catch(() => null))
+          );
+          for (const det of dets) {
+            const doc = (det as { d?: Record<string, unknown> } | null)?.d;
+            if (!doc) continue;
+            const fromWh = String((doc.warehouse as { name?: string } | undefined)?.name ?? '').toUpperCase();
+            const isFromJogja = fromWh.includes('YOGYA') || fromWh.includes('JOGJA');
+            const lines = (doc.detailItem ?? []) as Array<Record<string, unknown>>;
+            for (const line of lines) {
+              const itemNo = String((line.item as { no?: string } | undefined)?.no ?? '').trim().toUpperCase();
+              const qty = Number(line.quantity ?? 0) || 0;
+              if (!itemNo || qty <= 0) continue;
+              const prev = transferByItemNo[itemNo] ?? { total: 0, jogja: 0 };
+              prev.total += qty;
+              if (isFromJogja) prev.jogja += qty;
+              transferByItemNo[itemNo] = prev;
+            }
+          }
+        }
+      }
+
+      const allActive = dbProducts ?? [];
+      const slice = allActive.slice(offset, offset + limit);
+      const analyticsRows: Array<Record<string, unknown>> = [];
+
+      for (let i = 0; i < slice.length; i += 4) {
+        const batch = slice.slice(i, i + 4);
+        const computedList = await Promise.all(
+          batch.map(async (p) => {
+            const kodeKey = String(p.kode_barang ?? '').trim().toUpperCase();
+            const conv = Number(p.konversi_satuan ?? 1) || 1;
+            const encNo = encodeURIComponent(String(p.kode_barang ?? '').trim());
+
+            const [monthResults, jogjaResults] = await Promise.all([
+              Promise.all(
+                monthWindows.map((w) =>
+                  acc
+                    .get(`/report/stock-mutation-summary.do?itemNo=${encNo}&filter.fromDate=${encodeURIComponent(w.fromFmt)}&filter.toDate=${encodeURIComponent(w.toFmt)}`)
+                    .catch(() => null)
+                )
+              ),
+              Promise.all(
+                jogjaWindows.map((w) =>
+                  acc
+                    .get(`/report/stock-mutation-summary.do?itemNo=${encNo}&warehouseName=${encodeURIComponent('Gudang Yogyakarta')}&filter.fromDate=${encodeURIComponent(w.fromFmt)}&filter.toDate=${encodeURIComponent(w.toFmt)}`)
+                    .catch(() => null)
+                )
+              ),
+            ]);
+
+            let qtyIn = 0;
+            let qtyOutRaw = 0;
+            let activeMonths = 0;
+            let daysSinceLastOut: number | null = null;
+
+            monthResults.forEach((res, idx) => {
+              const row = ((res as { d?: Array<Record<string, unknown>> } | null)?.d ?? [])[0];
+              const mIn = (Number(row?.quantityIn ?? 0) || 0) / conv;
+              const mOut = (Number(row?.quantityOut ?? 0) || 0) / conv;
+              qtyIn += mIn;
+              qtyOutRaw += mOut;
+              if (mOut > 0) {
+                activeMonths += 1;
+                if (daysSinceLastOut === null) {
+                  daysSinceLastOut = idx === 0 ? 1 : idx * 30;
+                }
+              }
+            });
+
+            if (daysSinceLastOut === null) {
+              daysSinceLastOut = months * 30;
+            }
+
+            let jogjaOutRaw = 0;
+            for (const res of jogjaResults) {
+              const row = ((res as { d?: Array<Record<string, unknown>> } | null)?.d ?? [])[0];
+              jogjaOutRaw += (Number(row?.quantityOut ?? 0) || 0) / conv;
+            }
+
+            const trMeta = transferByItemNo[kodeKey] ?? { total: 0, jogja: 0 };
+            const transferOut = roundHpp2(trMeta.total / conv);
+            const jogjaTransferOut = roundHpp2(trMeta.jogja / conv);
+
+            const netOutPeriod = Math.max(0, roundHpp2(qtyOutRaw - transferOut));
+            const jogjaNetOut = Math.max(0, roundHpp2(jogjaOutRaw - jogjaTransferOut));
+            const smgNetOut = Math.max(0, roundHpp2(netOutPeriod - jogjaNetOut));
+
+            const avgMonthlyOut = roundHpp2(netOutPeriod / months);
+            const jogjaOutMonthly = roundHpp2(jogjaNetOut / months);
+            const semarangOutMonthly = roundHpp2(smgNetOut / months);
+
+            let recMove = 'SLOW_MONTHLY';
+            if (avgMonthlyOut <= 0 || daysSinceLastOut > deadDays) {
+              recMove = 'DEAD_STOCK';
+            } else if (avgMonthlyOut >= superFastMin && activeMonths >= Math.min(4, months)) {
+              recMove = 'SUPER_FAST';
+            } else if (avgMonthlyOut >= fastMin && activeMonths >= Math.min(3, months)) {
+              recMove = 'FAST';
+            } else {
+              recMove = 'SLOW_MONTHLY';
+            }
+
+            const roundStep = (val: number) => {
+              if (val <= 0) return 0;
+              const step = val >= 2000 ? 500 : 100;
+              return Math.ceil(val / step) * step;
+            };
+
+            const recJogjaMin = recMove === 'DEAD_STOCK' ? 0 : roundStep((jogjaOutMonthly / 30) * bufferDays);
+            const recSmgMin = recMove === 'DEAD_STOCK' ? 0 : roundStep((semarangOutMonthly / 30) * bufferDays);
+
+            return {
+              product_id: p.id,
+              period_months: months,
+              period_start_date: startIso,
+              period_end_date: endIso,
+              qty_in_period: roundHpp2(qtyIn),
+              qty_out_raw_period: roundHpp2(qtyOutRaw),
+              transfer_out_period: transferOut,
+              net_out_period: netOutPeriod,
+              avg_monthly_out: avgMonthlyOut,
+              jogja_out_monthly: jogjaOutMonthly,
+              semarang_out_monthly: semarangOutMonthly,
+              active_months_count: activeMonths,
+              days_since_last_out: daysSinceLastOut,
+              recommended_move_type: recMove,
+              recommended_jogja_min: recJogjaMin,
+              recommended_semarang_min: recSmgMin,
+            };
+          })
+        );
+        analyticsRows.push(...computedList);
+      }
+
+      let upsertedCount = 0;
+      if (analyticsRows.length > 0) {
+        const { data: rpcRes, error: rpcErr } = await adminClient.rpc(
+          'upsert_product_movement_analytics',
+          {
+            p_rows: analyticsRows,
+            p_apply_unlocked: applyUnlocked,
+          }
+        );
+        if (rpcErr) return jsonResponse(400, { error: rpcErr.message });
+        upsertedCount = Number((rpcRes as { upserted_count?: number } | null)?.upserted_count ?? 0);
+      }
+
+      const nextOffset = offset + slice.length;
+      return jsonResponse(200, {
+        success: true,
+        dbName: acc.dbName,
+        months,
+        totalProducts: allActive.length,
+        processedOffset: offset,
+        processedCount: slice.length,
+        upsertedCount,
+        hasMore: nextOffset < allActive.length,
+        nextOffset,
+        ...(offset === 0 ? { transferMap: transferByItemNo } : {}),
       });
     }
 

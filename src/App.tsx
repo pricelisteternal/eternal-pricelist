@@ -1,7 +1,11 @@
 import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowLeftRight,
+  BarChart3,
   Building2,
   CheckSquare,
+  ClipboardList,
   Download,
   FileSpreadsheet,
   LogOut,
@@ -10,10 +14,12 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
+  Settings2,
   Sliders,
   Tags,
   Upload,
   Users,
+  Warehouse,
   X,
 } from 'lucide-react';
 import type {
@@ -25,6 +31,7 @@ import type {
   PricelistProduct,
   ProductSupplierPrice,
   Profile,
+  PurchasingStockWorkspace,
 } from './types/pricing';
 import {
   checkCurrentSession,
@@ -35,6 +42,7 @@ import {
   fetchHppChangeRequests,
   fetchPricelist,
   fetchProductSupplierPrices,
+  fetchPurchasingStockWorkspace,
   fetchTeamProfiles,
   signOut,
 } from './services/pricelistService';
@@ -42,6 +50,8 @@ import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { LoginView } from './components/LoginView';
 import { PricelistCatalog } from './components/PricelistCatalog';
 import { AppUpdateBanner } from './components/AppUpdateBanner';
+import { formatNumber } from './utils/pricing';
+import { analyzeStockProfile } from './utils/purchasing';
 
 const AdminProductsManager = lazy(() =>
   import('./components/AdminProductsManager').then((m) => ({ default: m.AdminProductsManager }))
@@ -64,6 +74,9 @@ const AdminHppBeliRecap = lazy(() =>
 const AdminSupplierPrices = lazy(() =>
   import('./components/AdminSupplierPrices').then((m) => ({ default: m.AdminSupplierPrices }))
 );
+const AdminPurchasingPanel = lazy(() =>
+  import('./components/AdminPurchasingPanel').then((m) => ({ default: m.AdminPurchasingPanel }))
+);
 
 type AdminTab =
   | 'catalog'
@@ -73,7 +86,28 @@ type AdminTab =
   | 'suppliers'
   | 'hpp'
   | 'margin'
-  | 'team';
+  | 'team'
+  | 'stock_monitor'
+  | 'stock_transfer'
+  | 'stock_setting'
+  | 'stock_analytics'
+  | 'stock_report';
+
+function defaultTabForProfile(userProfile: Profile | null): AdminTab {
+  if (!userProfile) return 'catalog';
+  const perms = userProfile.permissions ?? fallbackPermissionsForRole(userProfile.role);
+  const canViewPricelist = Boolean(
+    perms.can_view_hpp ||
+      perms.can_view_crm_price ||
+      perms.can_view_sales_price ||
+      perms.can_manage_team
+  );
+  const canViewStock = Boolean(perms.can_view_stock || perms.can_manage_stock);
+  if (!canViewPricelist && canViewStock) {
+    return 'stock_monitor';
+  }
+  return 'catalog';
+}
 
 interface DeferredInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -130,6 +164,7 @@ export function App() {
   const [appRoles, setAppRoles] = useState<AppRole[]>([]);
   const [accurateMappings, setAccurateMappings] = useState<AccurateCategoryMapping[]>([]);
   const [supplierPrices, setSupplierPrices] = useState<ProductSupplierPrice[]>([]);
+  const [stockWorkspace, setStockWorkspace] = useState<PurchasingStockWorkspace | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [preselectedProduct, setPreselectedProduct] = useState<PricelistProduct | null>(null);
@@ -194,39 +229,45 @@ export function App() {
       const perms = userProfile.permissions ?? fallbackPermissionsForRole(userProfile.role);
       const canManageTeam = Boolean(perms.can_manage_team);
       const canManageProducts = Boolean(perms.can_edit_hpp);
+      const canViewAnyPricelist = Boolean(
+        perms.can_view_hpp ||
+          perms.can_view_crm_price ||
+          perms.can_view_sales_price ||
+          canManageTeam
+      );
+      const canViewStock = Boolean(perms.can_view_stock || perms.can_manage_stock || canManageTeam);
+      const canViewSuppliers = Boolean(perms.can_view_supplier_prices || canManageTeam);
 
-      if (canManageTeam) {
-        const [pricelist, reqs, team, brs, rolesList, mappingsList, supPrices] = await Promise.all([
-          fetchPricelist(),
-          fetchHppChangeRequests(),
-          fetchTeamProfiles(),
-          fetchBranches(),
-          fetchAppRoles(),
-          fetchAccurateMappings(),
-          fetchProductSupplierPrices(),
-        ]);
-        setPayload(pricelist);
-        setRequests(reqs);
-        setTeamProfiles(team);
-        setBranches(brs);
-        setAppRoles(rolesList);
-        setAccurateMappings(mappingsList);
-        setSupplierPrices(supPrices);
-      } else if (canManageProducts) {
-        const [pricelist, reqs, mappingsList] = await Promise.all([
-          fetchPricelist(),
-          fetchHppChangeRequests(),
-          fetchAccurateMappings(),
-        ]);
-        setPayload(pricelist);
-        setRequests(reqs);
-        setAccurateMappings(mappingsList);
-      } else {
-        const pricelist = await fetchPricelist();
-        setPayload(pricelist);
-      }
+      const [
+        pricelist,
+        reqs,
+        team,
+        brs,
+        rolesList,
+        mappingsList,
+        supPrices,
+        purchasingWs,
+      ] = await Promise.all([
+        canViewAnyPricelist ? fetchPricelist() : Promise.resolve(null),
+        canManageTeam || canManageProducts ? fetchHppChangeRequests() : Promise.resolve([]),
+        canManageTeam ? fetchTeamProfiles() : Promise.resolve([]),
+        canManageTeam ? fetchBranches() : Promise.resolve([]),
+        canManageTeam ? fetchAppRoles() : Promise.resolve([]),
+        canManageTeam || canManageProducts ? fetchAccurateMappings() : Promise.resolve([]),
+        canViewSuppliers ? fetchProductSupplierPrices() : Promise.resolve([]),
+        canViewStock ? fetchPurchasingStockWorkspace(userProfile.role) : Promise.resolve(null),
+      ]);
+
+      setPayload(pricelist);
+      setRequests(reqs);
+      setTeamProfiles(team);
+      setBranches(brs);
+      setAppRoles(rolesList);
+      setAccurateMappings(mappingsList);
+      setSupplierPrices(supPrices);
+      setStockWorkspace(purchasingWs);
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Gagal memuat data pricelist.');
+      setDataError(err instanceof Error ? err.message : 'Gagal memuat data.');
     } finally {
       setLoadingData(false);
     }
@@ -243,6 +284,7 @@ export function App() {
         setProfile(res.profile);
         setAuthRejectMsg(res.rejectedReason);
         if (res.profile) {
+          setActiveTab(defaultTabForProfile(res.profile));
           void loadWorkspaceData(res.profile);
         }
       })
@@ -264,7 +306,7 @@ export function App() {
         if ((res.profile?.id ?? null) !== profileIdRef.current) {
           setProfile(res.profile);
           setAuthRejectMsg(res.rejectedReason);
-          setActiveTab('catalog');
+          setActiveTab(defaultTabForProfile(res.profile));
           if (res.profile) {
             void loadWorkspaceData(res.profile);
           } else {
@@ -273,6 +315,7 @@ export function App() {
             setTeamProfiles([]);
             setBranches([]);
             setSupplierPrices([]);
+            setStockWorkspace(null);
           }
         }
       }
@@ -400,7 +443,7 @@ export function App() {
   async function handleLoginSuccess(loggedProfile: Profile) {
     setAuthRejectMsg(null);
     setProfile(loggedProfile);
-    setActiveTab('catalog');
+    setActiveTab(defaultTabForProfile(loggedProfile));
     await loadWorkspaceData(loggedProfile);
   }
 
@@ -412,6 +455,8 @@ export function App() {
     setRequests([]);
     setTeamProfiles([]);
     setBranches([]);
+    setSupplierPrices([]);
+    setStockWorkspace(null);
     setActiveTab('catalog');
   }
 
@@ -440,33 +485,60 @@ export function App() {
   const canManageProducts = Boolean(userPerms.can_edit_hpp);
   const canApproveHpp = Boolean(userPerms.can_edit_hpp);
   const canManageMargins = Boolean(userPerms.can_manage_margins);
+  const canViewAnyPricelist = Boolean(
+    userPerms.can_view_hpp ||
+      userPerms.can_view_crm_price ||
+      userPerms.can_view_sales_price ||
+      isFullAdmin
+  );
+  const canViewStock = Boolean(
+    userPerms.can_view_stock || userPerms.can_manage_stock || isFullAdmin
+  );
+  const canManageStock = Boolean(userPerms.can_manage_stock || isFullAdmin);
+  const canViewSupplierPrices = Boolean(userPerms.can_view_supplier_prices || isFullAdmin);
+
   const pendingApprovalCount = requests.filter((r) => r.status === 'PENDING').length;
   const totalProducts = payload?.products.length ?? 0;
   const missingHppCount =
     payload?.products.filter((p) => (p.hpp_beli ?? 0) <= 0).length ?? 0;
   const activeTeamCount = teamProfiles.filter((t) => t.is_active).length;
 
-  const navItems: Array<{
+  const stockAlertCounts = (() => {
+    let buy = 0;
+    let transfer = 0;
+    for (const item of stockWorkspace?.items ?? []) {
+      const a = analyzeStockProfile(item);
+      if (a.action === 'BUY') buy += 1;
+      else if (a.action === 'TRANSFER') transfer += 1;
+    }
+    return { buy, transfer };
+  })();
+
+  type SidebarNavItem = {
     id: AdminTab;
     label: string;
     icon: typeof Tags;
     badge?: number;
-  }> = [
-    {
+    badgeTone?: 'amber' | 'red';
+  };
+
+  const pricelistNavItems: SidebarNavItem[] = [];
+  if (canViewAnyPricelist) {
+    pricelistNavItems.push({
       id: 'catalog',
       label: isFullAdmin ? 'Master Pricelist' : `Pricelist ${profile.role}`,
       icon: Tags,
-    },
-  ];
+    });
+  }
   if (canManageProducts) {
-    navItems.push({
+    pricelistNavItems.push({
       id: 'products',
       label: isFullAdmin ? 'Master Produk' : 'Setting Produk',
       icon: Package,
     });
   }
   if (canApproveHpp) {
-    navItems.push({
+    pricelistNavItems.push({
       id: 'approval',
       label: 'Approval Harga',
       icon: CheckSquare,
@@ -474,19 +546,57 @@ export function App() {
     });
   }
   if (isFullAdmin) {
-    navItems.push(
+    pricelistNavItems.push(
       { id: 'hpp_recap', label: 'Rekap HPP Beli', icon: FileSpreadsheet },
-      { id: 'suppliers', label: 'Harga Supplier', icon: Building2 },
       { id: 'hpp', label: 'Import / Sync Accurate', icon: Upload }
     );
   }
   if (canManageMargins) {
-    navItems.push({ id: 'margin', label: 'Setting Margin & %', icon: Sliders });
+    pricelistNavItems.push({ id: 'margin', label: 'Setting Margin & %', icon: Sliders });
   }
   if (isFullAdmin) {
-    navItems.push({ id: 'team', label: 'Kelola Tim & Cabang', icon: Users });
+    pricelistNavItems.push({ id: 'team', label: 'Kelola Tim & Cabang', icon: Users });
   }
 
+  const purchasingNavItems: SidebarNavItem[] = [];
+  if (canViewStock) {
+    purchasingNavItems.push(
+      {
+        id: 'stock_monitor',
+        label: 'Monitoring Stok & Belanja',
+        icon: Warehouse,
+        badge: canManageStock ? stockAlertCounts.buy : undefined,
+        badgeTone: 'red',
+      },
+      {
+        id: 'stock_transfer',
+        label: 'Peluang Transfer Gudang',
+        icon: ArrowLeftRight,
+        badge: stockAlertCounts.transfer,
+        badgeTone: 'amber',
+      }
+    );
+    if (canManageStock) {
+      purchasingNavItems.push(
+        { id: 'stock_setting', label: 'Setting Min Stok & Gerak', icon: Settings2 },
+        { id: 'stock_analytics', label: 'Analisa 6 Bln & Rumus', icon: BarChart3 }
+      );
+    }
+    purchasingNavItems.push({
+      id: 'stock_report',
+      label: 'Laporan Stok & Rekap',
+      icon: ClipboardList,
+    });
+  }
+  if (canViewSupplierPrices) {
+    purchasingNavItems.push({
+      id: 'suppliers',
+      label: 'Harga Supplier',
+      icon: Building2,
+    });
+  }
+
+  const navItems = [...pricelistNavItems, ...purchasingNavItems];
   const hasSidebarTabs = navItems.length > 1;
 
   function selectTab(tab: AdminTab) {
@@ -536,42 +646,90 @@ export function App() {
 
           {/* Menu Navigasi */}
           {hasSidebarTabs ? (
-            <nav aria-label="Menu Kontrol" className="space-y-1">
-              <p className="px-2.5 pb-1 text-[11px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
-                Menu Kontrol
-              </p>
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => selectTab(item.id)}
-                    className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[13px] transition ${
-                      active
-                        ? 'bg-white font-bold text-[var(--brand-700)] shadow-xs ring-1 ring-black/[0.06]'
-                        : 'font-medium text-[var(--ink-secondary)] hover:bg-black/[0.04] hover:text-[var(--ink-primary)]'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Icon
-                        className={`h-4 w-4 shrink-0 ${
-                          active ? 'text-[var(--brand-700)]' : 'text-[var(--ink-muted)]'
+            <nav aria-label="Menu Kontrol" className="space-y-4">
+              {pricelistNavItems.length > 0 && (
+                <div className="space-y-1">
+                  <p className="px-2.5 pb-1 text-[11px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
+                    Menu Kontrol
+                  </p>
+                  {pricelistNavItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-current={active ? 'page' : undefined}
+                        onClick={() => selectTab(item.id)}
+                        className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[13px] transition ${
+                          active
+                            ? 'bg-white font-bold text-[var(--brand-700)] shadow-xs ring-1 ring-black/[0.06]'
+                            : 'font-medium text-[var(--ink-secondary)] hover:bg-black/[0.04] hover:text-[var(--ink-primary)]'
                         }`}
-                        aria-hidden="true"
-                      />
-                      {item.label}
-                    </span>
-                    {item.badge !== undefined && item.badge > 0 && (
-                      <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-bold text-amber-950">
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <Icon
+                            className={`h-4 w-4 shrink-0 ${
+                              active ? 'text-[var(--brand-700)]' : 'text-[var(--ink-muted)]'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          {item.label}
+                        </span>
+                        {item.badge !== undefined && item.badge > 0 && (
+                          <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-bold text-amber-950">
+                            {formatNumber(item.badge)}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {purchasingNavItems.length > 0 && (
+                <div className="space-y-1">
+                  <p className="px-2.5 pb-1 text-[11px] font-bold tracking-wider text-[var(--brand-700)] uppercase">
+                    Sub Pembelian
+                  </p>
+                  {purchasingNavItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    const badgeClass =
+                      item.badgeTone === 'red'
+                        ? 'bg-red-600 text-white'
+                        : 'bg-amber-400 text-amber-950';
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-current={active ? 'page' : undefined}
+                        onClick={() => selectTab(item.id)}
+                        className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[13px] transition ${
+                          active
+                            ? 'bg-white font-bold text-[var(--brand-700)] shadow-xs ring-1 ring-black/[0.06]'
+                            : 'font-medium text-[var(--ink-secondary)] hover:bg-black/[0.04] hover:text-[var(--ink-primary)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <Icon
+                            className={`h-4 w-4 shrink-0 ${
+                              active ? 'text-[var(--brand-700)]' : 'text-[var(--ink-muted)]'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          {item.label}
+                        </span>
+                        {item.badge !== undefined && item.badge > 0 && (
+                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badgeClass}`}>
+                            {formatNumber(item.badge)}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {!isStandaloneApp && (
                 <button
@@ -849,13 +1007,68 @@ export function App() {
             </div>
           )}
 
-          {loadingData && !payload ? (
+          {/* Banner Pengingat Stok Menipis / Peluang Transfer untuk Pembelian & Administrator */}
+          {canManageStock &&
+            stockWorkspace &&
+            (stockAlertCounts.buy > 0 || stockAlertCounts.transfer > 0) && (
+              <div
+                role="region"
+                aria-label="Notifikasi stok menipis Sub Pembelian"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs text-amber-950"
+              >
+                <div className="flex items-center gap-2.5">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
+                  <div>
+                    <span className="font-bold">Peringatan Stok Sub Pembelian: </span>
+                    {stockAlertCounts.buy > 0 && (
+                      <span>
+                        <strong className="text-red-700">
+                          {formatNumber(stockAlertCounts.buy)} barang menipis
+                        </strong>{' '}
+                        perlu dipesan
+                      </span>
+                    )}
+                    {stockAlertCounts.buy > 0 && stockAlertCounts.transfer > 0 && ' • '}
+                    {stockAlertCounts.transfer > 0 && (
+                      <span>
+                        <strong className="text-amber-800">
+                          {formatNumber(stockAlertCounts.transfer)} barang bisa transfer antar gudang
+                        </strong>{' '}
+                        tanpa harus PO baru
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {stockAlertCounts.buy > 0 && activeTab !== 'stock_monitor' && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('stock_monitor')}
+                      className="rounded-xl bg-red-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-red-700"
+                    >
+                      Lihat Wajib Beli ({formatNumber(stockAlertCounts.buy)})
+                    </button>
+                  )}
+                  {stockAlertCounts.transfer > 0 && activeTab !== 'stock_transfer' && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('stock_transfer')}
+                      className="rounded-xl bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700"
+                    >
+                      Cek Transfer ({formatNumber(stockAlertCounts.transfer)})
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+          {loadingData && !payload && !stockWorkspace ? (
             <div className="apple-card p-12 text-center text-sm text-[var(--ink-muted)]">
-              Mengambil data pricelist terbaru...
+              Mengambil data workspace terbaru...
             </div>
-          ) : payload ? (
+          ) : (
             <>
-              {(!hasSidebarTabs || activeTab === 'catalog') && (
+              {payload && (!hasSidebarTabs || activeTab === 'catalog') && (
                 <PricelistCatalog
                   payload={payload}
                   onNotify={showToast}
@@ -878,7 +1091,7 @@ export function App() {
                     </div>
                   }
                 >
-                  {activeTab === 'products' && canManageProducts && (
+                  {payload && activeTab === 'products' && canManageProducts && (
                     <AdminProductsManager
                       payload={payload}
                       mappings={accurateMappings}
@@ -891,7 +1104,7 @@ export function App() {
                     />
                   )}
 
-                  {activeTab === 'approval' && canApproveHpp && (
+                  {payload && activeTab === 'approval' && canApproveHpp && (
                     <AdminApprovalQueue
                       requests={requests}
                       loading={loadingData}
@@ -909,13 +1122,14 @@ export function App() {
                     />
                   )}
 
-                  {activeTab === 'hpp_recap' && isFullAdmin && (
+                  {payload && activeTab === 'hpp_recap' && isFullAdmin && (
                     <AdminHppBeliRecap payload={payload} />
                   )}
 
-                  {activeTab === 'suppliers' && isFullAdmin && (
+                  {activeTab === 'suppliers' && canViewSupplierPrices && (
                     <AdminSupplierPrices
                       payload={payload}
+                      stockWorkspace={stockWorkspace}
                       supplierPrices={supplierPrices}
                       loading={loadingData}
                       onSynced={async (msg) => {
@@ -925,7 +1139,7 @@ export function App() {
                     />
                   )}
 
-                  {activeTab === 'hpp' && isFullAdmin && (
+                  {payload && activeTab === 'hpp' && isFullAdmin && (
                     <AdminHppManager
                       payload={payload}
                       preselectedProduct={preselectedProduct}
@@ -937,7 +1151,7 @@ export function App() {
                     />
                   )}
 
-                  {activeTab === 'margin' && canManageMargins && (
+                  {payload && activeTab === 'margin' && canManageMargins && (
                     <AdminMarginSettings
                       payload={payload}
                       onSaved={async (msg) => {
@@ -961,10 +1175,35 @@ export function App() {
                       }}
                     />
                   )}
+
+                  {(activeTab === 'stock_monitor' ||
+                    activeTab === 'stock_transfer' ||
+                    activeTab === 'stock_setting' ||
+                    activeTab === 'stock_analytics' ||
+                    activeTab === 'stock_report') &&
+                    canViewStock && (
+                      <AdminPurchasingPanel
+                        mode={
+                          activeTab === 'stock_setting' || activeTab === 'stock_analytics'
+                            ? canManageStock
+                              ? activeTab
+                              : 'stock_monitor'
+                            : activeTab
+                        }
+                        workspace={stockWorkspace}
+                        loading={loadingData}
+                        onRefresh={() => loadWorkspaceData(profile)}
+                        onUpdated={async (msg) => {
+                          showToast(msg);
+                          await loadWorkspaceData(profile);
+                        }}
+                        onNavigateTab={(tab) => selectTab(tab)}
+                      />
+                    )}
                 </Suspense>
               )}
             </>
-          ) : null}
+          )}
         </main>
       </div>
 

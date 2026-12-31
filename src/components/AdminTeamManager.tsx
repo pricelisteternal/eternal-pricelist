@@ -37,17 +37,24 @@ type LoginMode = 'google' | 'password';
 function getRoleBadgeClass(code: string): string {
   if (code === 'ADMINISTRATOR') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
   if (code === 'KEPALA_PENJUALAN') return 'bg-violet-50 text-violet-700 border-violet-200';
+  if (code === 'PEMBELIAN') return 'bg-teal-50 text-teal-700 border-teal-200';
   if (code === 'CRM') return 'bg-sky-50 text-sky-700 border-sky-200';
   if (code === 'SALES') return 'bg-amber-50 text-amber-800 border-amber-200';
   return 'bg-slate-50 text-slate-700 border-slate-200';
 }
 
 function summarizePermissions(r: AppRole): string {
-  if (r.can_edit_hpp && r.can_manage_team) return 'Full HPP, Approval & Tim';
+  if (r.can_edit_hpp && r.can_manage_team) return 'Full HPP, Approval, Pembelian & Tim';
+  if (r.can_manage_stock && !r.can_view_hpp) {
+    return r.can_view_supplier_prices
+      ? 'Sub Pembelian: Stok + Min Stok + Harga Supplier'
+      : 'Sub Pembelian: Stok + Min Stok';
+  }
   const parts: string[] = [];
   if (r.can_view_hpp) parts.push('HPP');
   if (r.can_view_crm_price) parts.push('CRM');
   if (r.can_view_sales_price) parts.push('Sales');
+  if (r.can_view_stock) parts.push('Stok (Lihat)');
   return parts.length > 0 ? `Lihat: ${parts.join(' + ')}` : 'Tanpa akses harga';
 }
 

@@ -14,13 +14,21 @@ import type {
   HppChangeSource,
   PricelistPayload,
   PricelistProduct,
+  ProductStockProfile,
   ProductSupplierPrice,
   Profile,
+  PurchasingSettings,
+  PurchasingStockWorkspace,
   QtyTier,
   RolePermissions,
+  StockAnalyticsSyncResult,
+  StockApplyMode,
+  StockMoveType,
+  StockSyncResult,
   UserRole,
 } from '../types/pricing';
 import { calculateTierPrices, ceilRupiah } from '../utils/pricing';
+import { computeFormulaRecommendation } from '../utils/purchasing';
 
 const DEFAULT_ROLE_PERMISSIONS: Record<string, RolePermissions> = {
   ADMINISTRATOR: {
@@ -32,6 +40,9 @@ const DEFAULT_ROLE_PERMISSIONS: Record<string, RolePermissions> = {
     can_view_sales_price: true,
     can_manage_margins: true,
     can_manage_team: true,
+    can_view_stock: true,
+    can_manage_stock: true,
+    can_view_supplier_prices: true,
   },
   KEPALA_PENJUALAN: {
     code: 'KEPALA_PENJUALAN',
@@ -42,6 +53,22 @@ const DEFAULT_ROLE_PERMISSIONS: Record<string, RolePermissions> = {
     can_view_sales_price: true,
     can_manage_margins: true,
     can_manage_team: false,
+    can_view_stock: true,
+    can_manage_stock: false,
+    can_view_supplier_prices: false,
+  },
+  PEMBELIAN: {
+    code: 'PEMBELIAN',
+    label: 'Tim Pembelian',
+    can_view_hpp: false,
+    can_edit_hpp: false,
+    can_view_crm_price: false,
+    can_view_sales_price: false,
+    can_manage_margins: false,
+    can_manage_team: false,
+    can_view_stock: true,
+    can_manage_stock: true,
+    can_view_supplier_prices: true,
   },
   CRM: {
     code: 'CRM',
@@ -52,6 +79,9 @@ const DEFAULT_ROLE_PERMISSIONS: Record<string, RolePermissions> = {
     can_view_sales_price: false,
     can_manage_margins: false,
     can_manage_team: false,
+    can_view_stock: false,
+    can_manage_stock: false,
+    can_view_supplier_prices: false,
   },
   SALES: {
     code: 'SALES',
@@ -62,6 +92,9 @@ const DEFAULT_ROLE_PERMISSIONS: Record<string, RolePermissions> = {
     can_view_sales_price: true,
     can_manage_margins: false,
     can_manage_team: false,
+    can_view_stock: false,
+    can_manage_stock: false,
+    can_view_supplier_prices: false,
   },
 };
 
@@ -76,6 +109,9 @@ export function fallbackPermissionsForRole(role: UserRole): RolePermissions {
       can_view_sales_price: false,
       can_manage_margins: false,
       can_manage_team: false,
+      can_view_stock: false,
+      can_manage_stock: false,
+      can_view_supplier_prices: false,
     }
   );
 }
@@ -112,6 +148,24 @@ interface DemoStore {
   }>;
   requests: HppChangeRequest[];
   supplierPrices: ProductSupplierPrice[];
+  purchasingSettings: PurchasingSettings;
+  stockProfiles: Record<
+    string,
+    Omit<
+      ProductStockProfile,
+      | 'product_id'
+      | 'kode_barang'
+      | 'nama_produk'
+      | 'category_id'
+      | 'category_name'
+      | 'satuan'
+      | 'best_supplier_name'
+      | 'best_supplier_price'
+      | 'best_supplier_date'
+      | 'best_supplier_invoice'
+      | 'supplier_count'
+    >
+  >;
 }
 
 function createInitialDemoStore(): DemoStore {
@@ -305,6 +359,16 @@ function createInitialDemoStore(): DemoStore {
       is_active: true,
     },
     {
+      id: 'u-pembelian',
+      nama: 'Tim Pembelian (Preview)',
+      username: 'pembelian',
+      email: 'pembelian@eternal.internal',
+      role: 'PEMBELIAN',
+      branch_id: 'br-pusat',
+      branch_name: 'PUSAT',
+      is_active: true,
+    },
+    {
       id: 'u-crm',
       nama: 'Tim CRM (Preview)',
       username: 'crm',
@@ -404,6 +468,109 @@ function createInitialDemoStore(): DemoStore {
     );
   }
 
+  const purchasingSettings: PurchasingSettings = {
+    analysis_months: 6,
+    super_fast_monthly_min: 70000,
+    fast_monthly_min: 20000,
+    dead_stock_days: 90,
+    target_buffer_days: 15,
+    apply_mode: 'OPTIONAL',
+    last_stock_sync_at: new Date().toISOString(),
+    last_analytics_sync_at: new Date().toISOString(),
+  };
+
+  const stockProfiles: DemoStore['stockProfiles'] = {};
+  if (products[0]) {
+    stockProfiles[products[0].id] = {
+      jogja_stock: 1800,
+      semarang_stock: 2000,
+      transit_stock: 0,
+      total_stock: 3800,
+      available_to_sell: 3800,
+      jogja_min_stock: 5000,
+      semarang_min_stock: 5000,
+      move_type: 'SUPER_FAST',
+      locked_manual: false,
+      period_months: 6,
+      period_start_date: '2026-07-01',
+      period_end_date: '2026-12-31',
+      qty_in_period: 540000,
+      qty_out_raw_period: 561800,
+      transfer_out_period: 29000,
+      net_out_period: 532800,
+      avg_monthly_out: 88800,
+      jogja_out_monthly: 48800,
+      semarang_out_monthly: 40000,
+      active_months_count: 6,
+      days_since_last_out: 1,
+      recommended_move_type: 'SUPER_FAST',
+      recommended_jogja_min: 24500,
+      recommended_semarang_min: 20000,
+      stock_synced_at: new Date().toISOString(),
+      analytics_synced_at: new Date().toISOString(),
+    };
+  }
+  if (products[1]) {
+    stockProfiles[products[1].id] = {
+      jogja_stock: 1500,
+      semarang_stock: 18500,
+      transit_stock: 0,
+      total_stock: 20000,
+      available_to_sell: 20000,
+      jogja_min_stock: 5000,
+      semarang_min_stock: 4000,
+      move_type: 'SUPER_FAST',
+      locked_manual: false,
+      period_months: 6,
+      period_start_date: '2026-07-01',
+      period_end_date: '2026-12-31',
+      qty_in_period: 1300000,
+      qty_out_raw_period: 1275396,
+      transfer_out_period: 9000,
+      net_out_period: 1266396,
+      avg_monthly_out: 211066,
+      jogja_out_monthly: 110000,
+      semarang_out_monthly: 101066,
+      active_months_count: 6,
+      days_since_last_out: 1,
+      recommended_move_type: 'SUPER_FAST',
+      recommended_jogja_min: 55000,
+      recommended_semarang_min: 50500,
+      stock_synced_at: new Date().toISOString(),
+      analytics_synced_at: new Date().toISOString(),
+    };
+  }
+  if (products[2]) {
+    stockProfiles[products[2].id] = {
+      jogja_stock: 12000,
+      semarang_stock: 800,
+      transit_stock: 1000,
+      total_stock: 12800,
+      available_to_sell: 12800,
+      jogja_min_stock: 4000,
+      semarang_min_stock: 4000,
+      move_type: 'FAST',
+      locked_manual: true,
+      period_months: 6,
+      period_start_date: '2026-07-01',
+      period_end_date: '2026-12-31',
+      qty_in_period: 250000,
+      qty_out_raw_period: 235000,
+      transfer_out_period: 4000,
+      net_out_period: 231000,
+      avg_monthly_out: 38500,
+      jogja_out_monthly: 23000,
+      semarang_out_monthly: 15500,
+      active_months_count: 6,
+      days_since_last_out: 2,
+      recommended_move_type: 'FAST',
+      recommended_jogja_min: 11500,
+      recommended_semarang_min: 8000,
+      stock_synced_at: new Date().toISOString(),
+      analytics_synced_at: new Date().toISOString(),
+    };
+  }
+
   return {
     branches,
     appRoles,
@@ -417,6 +584,8 @@ function createInitialDemoStore(): DemoStore {
     products,
     requests,
     supplierPrices,
+    purchasingSettings,
+    stockProfiles,
   };
 }
 
@@ -1834,4 +2003,313 @@ export async function syncAccurateSupplierPricesChunked(
     matchedProductCount,
     supplierCount,
   };
+}
+
+// ============================================================================
+// SUB PEMBELIAN: STOK GUDANG, MINIMUM STOK, TRANSFER & ANALISA ACCURATE
+// ============================================================================
+
+export async function fetchPurchasingStockWorkspace(
+  roleOverride?: UserRole
+): Promise<PurchasingStockWorkspace> {
+  if (!isSupabaseConfigured || !supabase) {
+    const activeRole =
+      roleOverride ??
+      demoStore.profiles.find((p) => p.id === demoCurrentUserId)?.role ??
+      'ADMINISTRATOR';
+    const perms = fallbackPermissionsForRole(activeRole);
+    const canManage = Boolean(perms.can_manage_stock || activeRole === 'ADMINISTRATOR');
+    const canSup = Boolean(perms.can_view_supplier_prices || activeRole === 'ADMINISTRATOR');
+    const catMap = new Map(demoStore.categories.map((c) => [c.id, c.name]));
+
+    const items: ProductStockProfile[] = demoStore.products
+      .filter((p) => p.is_active)
+      .map((p) => {
+        const sp = demoStore.stockProfiles[p.id];
+        const supList = canSup
+          ? demoStore.supplierPrices
+              .filter((s) => s.product_id === p.id)
+              .sort((a, b) => Number(a.unit_price) - Number(b.unit_price))
+          : [];
+        const best = supList[0] ?? null;
+
+        return {
+          product_id: p.id,
+          kode_barang: p.kode_barang,
+          nama_produk: p.nama_produk,
+          category_id: p.category_id,
+          category_name: catMap.get(p.category_id) ?? 'Lainnya',
+          satuan: p.satuan || 'Pcs',
+          jogja_stock: sp?.jogja_stock ?? 0,
+          semarang_stock: sp?.semarang_stock ?? 0,
+          transit_stock: sp?.transit_stock ?? 0,
+          total_stock: sp?.total_stock ?? 0,
+          available_to_sell: sp?.available_to_sell ?? 0,
+          jogja_min_stock: sp?.jogja_min_stock ?? 0,
+          semarang_min_stock: sp?.semarang_min_stock ?? 0,
+          move_type: sp?.move_type ?? 'UNSET',
+          locked_manual: sp?.locked_manual ?? false,
+          period_months: sp?.period_months ?? demoStore.purchasingSettings.analysis_months,
+          period_start_date: sp?.period_start_date ?? null,
+          period_end_date: sp?.period_end_date ?? null,
+          qty_in_period: sp?.qty_in_period ?? 0,
+          qty_out_raw_period: sp?.qty_out_raw_period ?? 0,
+          transfer_out_period: sp?.transfer_out_period ?? 0,
+          net_out_period: sp?.net_out_period ?? 0,
+          avg_monthly_out: sp?.avg_monthly_out ?? 0,
+          jogja_out_monthly: sp?.jogja_out_monthly ?? 0,
+          semarang_out_monthly: sp?.semarang_out_monthly ?? 0,
+          active_months_count: sp?.active_months_count ?? 0,
+          days_since_last_out: sp?.days_since_last_out ?? null,
+          recommended_move_type: sp?.recommended_move_type ?? 'UNSET',
+          recommended_jogja_min: sp?.recommended_jogja_min ?? 0,
+          recommended_semarang_min: sp?.recommended_semarang_min ?? 0,
+          stock_synced_at: sp?.stock_synced_at ?? null,
+          analytics_synced_at: sp?.analytics_synced_at ?? null,
+          best_supplier_name: best?.supplier_name ?? null,
+          best_supplier_price: best ? Number(best.unit_price) : null,
+          best_supplier_date: best?.invoice_date ?? null,
+          best_supplier_invoice: best?.invoice_no ?? null,
+          supplier_count: supList.length,
+        };
+      });
+
+    return {
+      can_manage_stock: canManage,
+      can_view_supplier_prices: canSup,
+      settings: { ...demoStore.purchasingSettings },
+      categories: demoStore.categories.map((c) => ({
+        id: c.id,
+        name: c.name,
+        sort_order: c.sort_order,
+      })),
+      items,
+    };
+  }
+
+  const { data, error } = await supabase.rpc('get_purchasing_stock_workspace');
+  if (error) throw new Error(error.message);
+  return data as PurchasingStockWorkspace;
+}
+
+export async function syncAccurateWarehouseStocks(): Promise<StockSyncResult> {
+  if (!isSupabaseConfigured || !supabase) {
+    demoStore.purchasingSettings.last_stock_sync_at = new Date().toISOString();
+    return {
+      dbName: 'Demo Preview DB',
+      upsertedCount: Object.keys(demoStore.stockProfiles).length,
+      totalProducts: demoStore.products.filter((p) => p.is_active).length,
+    };
+  }
+
+  const { data, error } = await supabase.functions.invoke('sync-accurate', {
+    body: { action: 'sync_stocks' },
+  });
+  if (error) throw new Error(await extractInvokeErrorMessage(error));
+  if (data?.error) throw new Error(String(data.error));
+
+  return {
+    dbName: String(data?.dbName ?? 'Accurate Online'),
+    upsertedCount: Number(data?.upsertedCount ?? 0),
+    totalProducts: Number(data?.totalProducts ?? 0),
+  };
+}
+
+export async function syncAccurateStockAnalytics(
+  months?: number,
+  onProgress?: (label: string) => void
+): Promise<StockAnalyticsSyncResult> {
+  if (!isSupabaseConfigured || !supabase) {
+    const useMonths = (months && [3, 6, 12].includes(months) ? months : demoStore.purchasingSettings.analysis_months) as 3 | 6 | 12;
+    demoStore.purchasingSettings.analysis_months = useMonths;
+    demoStore.purchasingSettings.last_analytics_sync_at = new Date().toISOString();
+    for (const p of demoStore.products) {
+      const sp = demoStore.stockProfiles[p.id];
+      if (!sp) continue;
+      const rec = computeFormulaRecommendation(
+        {
+          ...sp,
+          product_id: p.id,
+          kode_barang: p.kode_barang,
+          nama_produk: p.nama_produk,
+          category_id: p.category_id,
+          category_name: '',
+          satuan: p.satuan,
+          best_supplier_name: null,
+          best_supplier_price: null,
+          best_supplier_date: null,
+          best_supplier_invoice: null,
+          supplier_count: 0,
+        },
+        demoStore.purchasingSettings
+      );
+      sp.recommended_move_type = rec.moveType;
+      sp.recommended_jogja_min = rec.jogjaMin;
+      sp.recommended_semarang_min = rec.semarangMin;
+      if (demoStore.purchasingSettings.apply_mode === 'AUTO_UNLOCKED' && !sp.locked_manual) {
+        sp.move_type = rec.moveType;
+        sp.jogja_min_stock = rec.jogjaMin;
+        sp.semarang_min_stock = rec.semarangMin;
+      }
+    }
+    return {
+      dbName: 'Demo Preview DB',
+      months: useMonths,
+      totalProducts: demoStore.products.filter((p) => p.is_active).length,
+      processedCount: demoStore.products.filter((p) => p.is_active).length,
+      upsertedCount: Object.keys(demoStore.stockProfiles).length,
+    };
+  }
+
+  let offset = 0;
+  const limit = 30;
+  let totalProducts = 0;
+  let processedTotal = 0;
+  let upsertedTotal = 0;
+  let dbName = 'Accurate Online';
+  let resolvedMonths = months ?? 6;
+  let cachedTransferMap: Record<string, { total: number; jogja: number }> | undefined;
+
+  while (true) {
+    onProgress?.(
+      totalProducts > 0
+        ? `Analisa mutasi Accurate (${processedTotal}/${totalProducts} barang)...`
+        : 'Memulai analisa mutasi stok Accurate...'
+    );
+    const { data, error } = await supabase.functions.invoke('sync-accurate', {
+      body: {
+        action: 'sync_stock_analytics',
+        offset,
+        limit,
+        ...(months ? { months } : {}),
+        ...(cachedTransferMap ? { transferMap: cachedTransferMap } : {}),
+      },
+    });
+    if (error) throw new Error(await extractInvokeErrorMessage(error));
+    if (data?.error) throw new Error(String(data.error));
+
+    dbName = String(data?.dbName ?? dbName);
+    resolvedMonths = Number(data?.months ?? resolvedMonths);
+    totalProducts = Number(data?.totalProducts ?? totalProducts);
+    processedTotal += Number(data?.processedCount ?? 0);
+    upsertedTotal += Number(data?.upsertedCount ?? 0);
+    if (offset === 0 && data?.transferMap) {
+      cachedTransferMap = data.transferMap as Record<string, { total: number; jogja: number }>;
+    }
+    if (!data?.hasMore) break;
+    offset = Number(data?.nextOffset ?? offset + limit);
+  }
+
+  return {
+    dbName,
+    months: resolvedMonths,
+    totalProducts,
+    processedCount: processedTotal,
+    upsertedCount: upsertedTotal,
+  };
+}
+
+export async function saveProductStockSetting(params: {
+  product_id: string;
+  move_type: StockMoveType;
+  jogja_min_stock: number;
+  semarang_min_stock: number;
+  locked_manual: boolean;
+}): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) {
+    const existing = demoStore.stockProfiles[params.product_id];
+    demoStore.stockProfiles[params.product_id] = {
+      ...(existing ?? {
+        jogja_stock: 0,
+        semarang_stock: 0,
+        transit_stock: 0,
+        total_stock: 0,
+        available_to_sell: 0,
+        period_months: 6,
+        period_start_date: null,
+        period_end_date: null,
+        qty_in_period: 0,
+        qty_out_raw_period: 0,
+        transfer_out_period: 0,
+        net_out_period: 0,
+        avg_monthly_out: 0,
+        jogja_out_monthly: 0,
+        semarang_out_monthly: 0,
+        active_months_count: 0,
+        days_since_last_out: null,
+        recommended_move_type: 'UNSET',
+        recommended_jogja_min: 0,
+        recommended_semarang_min: 0,
+        stock_synced_at: null,
+        analytics_synced_at: null,
+      }),
+      move_type: params.move_type,
+      jogja_min_stock: Math.max(0, params.jogja_min_stock),
+      semarang_min_stock: Math.max(0, params.semarang_min_stock),
+      locked_manual: params.locked_manual,
+    };
+    return;
+  }
+
+  const { error } = await supabase.rpc('save_product_stock_setting', {
+    p_product_id: params.product_id,
+    p_move_type: params.move_type,
+    p_jogja_min: Math.max(0, params.jogja_min_stock),
+    p_semarang_min: Math.max(0, params.semarang_min_stock),
+    p_locked_manual: params.locked_manual,
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function savePurchasingSettings(params: {
+  analysis_months: 3 | 6 | 12;
+  super_fast_monthly_min: number;
+  fast_monthly_min: number;
+  dead_stock_days: number;
+  target_buffer_days: number;
+  apply_mode: StockApplyMode;
+}): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) {
+    demoStore.purchasingSettings = {
+      ...demoStore.purchasingSettings,
+      ...params,
+    };
+    return;
+  }
+
+  const { error } = await supabase.rpc('save_purchasing_settings', {
+    p_analysis_months: params.analysis_months,
+    p_super_fast_monthly_min: params.super_fast_monthly_min,
+    p_fast_monthly_min: params.fast_monthly_min,
+    p_dead_stock_days: params.dead_stock_days,
+    p_target_buffer_days: params.target_buffer_days,
+    p_apply_mode: params.apply_mode,
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function applyRecommendedStockMovements(
+  productIds?: string[] | null
+): Promise<number> {
+  if (!isSupabaseConfigured || !supabase) {
+    let count = 0;
+    for (const p of demoStore.products) {
+      const sp = demoStore.stockProfiles[p.id];
+      if (!sp) continue;
+      if (productIds && !productIds.includes(p.id)) continue;
+      if (!productIds && sp.locked_manual) continue;
+      sp.move_type = sp.recommended_move_type;
+      sp.jogja_min_stock = sp.recommended_jogja_min;
+      sp.semarang_min_stock = sp.recommended_semarang_min;
+      sp.locked_manual = false;
+      count += 1;
+    }
+    return count;
+  }
+
+  const { data, error } = await supabase.rpc('apply_recommended_stock_movements', {
+    p_product_ids: productIds ?? null,
+  });
+  if (error) throw new Error(error.message);
+  return Number((data as { updated_count?: number } | null)?.updated_count ?? 0);
 }
