@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  MinStockBasis,
   ProductStockProfile,
   PurchasingSettings,
   PurchasingStockWorkspace,
@@ -34,8 +35,10 @@ import {
 import { formatNumber, formatRupiah } from '../utils/pricing';
 import {
   MOVE_TYPE_META,
+  ORDERED_MOVE_TYPES,
   analyzeStockProfile,
   computeFormulaRecommendation,
+  type FormulaRecommendation,
   type StockStatusAnalysis,
 } from '../utils/purchasing';
 
@@ -62,11 +65,7 @@ type ReportFilter = 'ALL' | 'BUY' | 'TRANSFER' | 'DEAD_STOCK';
 interface AnalyzedStockRow {
   item: ProductStockProfile;
   analysis: StockStatusAnalysis;
-  formulaRec: {
-    moveType: StockMoveType;
-    jogjaMin: number;
-    semarangMin: number;
-  };
+  formulaRec: FormulaRecommendation;
 }
 
 function parseDigits(raw: string): number {
@@ -239,13 +238,16 @@ export function AdminPurchasingPanel({
 
   const canManage = Boolean(workspace?.can_manage_stock);
   const canViewSuppliers = Boolean(workspace?.can_view_supplier_prices);
-  const activeSettings = formulaDraft ?? workspace?.settings ?? {
-    analysis_months: 6 as const,
+  const activeSettings: PurchasingSettings = formulaDraft ?? workspace?.settings ?? {
+    analysis_months: 6,
     super_fast_monthly_min: 70000,
-    fast_monthly_min: 20000,
+    fast_monthly_min: 30000,
+    medium_monthly_min: 20000,
+    slow_rutin_min_months: 4,
     dead_stock_days: 90,
-    target_buffer_days: 14,
-    apply_mode: 'OPTIONAL' as StockApplyMode,
+    target_buffer_days: 15,
+    min_stock_basis: 'MAX_AVG_LAST',
+    apply_mode: 'OPTIONAL',
     last_stock_sync_at: null,
     last_analytics_sync_at: null,
   };
@@ -523,11 +525,14 @@ export function AdminPurchasingPanel({
         analysis_months: activeSettings.analysis_months,
         super_fast_monthly_min: activeSettings.super_fast_monthly_min,
         fast_monthly_min: activeSettings.fast_monthly_min,
+        medium_monthly_min: activeSettings.medium_monthly_min,
+        slow_rutin_min_months: activeSettings.slow_rutin_min_months,
         dead_stock_days: activeSettings.dead_stock_days,
         target_buffer_days: activeSettings.target_buffer_days,
+        min_stock_basis: activeSettings.min_stock_basis,
         apply_mode: activeSettings.apply_mode,
       });
-      await onUpdated('Rumus & ambang analisa pergerakan stok berhasil disimpan.');
+      await onUpdated('Rumus & ambang klasifikasi 7 tier pergerakan berhasil disimpan.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan rumus analisa.');
     } finally {
@@ -565,8 +570,11 @@ export function AdminPurchasingPanel({
         analysis_months: activeSettings.analysis_months,
         super_fast_monthly_min: activeSettings.super_fast_monthly_min,
         fast_monthly_min: activeSettings.fast_monthly_min,
+        medium_monthly_min: activeSettings.medium_monthly_min,
+        slow_rutin_min_months: activeSettings.slow_rutin_min_months,
         dead_stock_days: activeSettings.dead_stock_days,
         target_buffer_days: activeSettings.target_buffer_days,
+        min_stock_basis: activeSettings.min_stock_basis,
         apply_mode: activeSettings.apply_mode,
       });
       const updatedCount = await applyRecommendedStockMovements(null);
@@ -612,7 +620,9 @@ export function AdminPurchasingPanel({
         'Min Semarang': item.semarang_min_stock,
         'Total Stok': item.total_stock,
         'Dapat Dijual': item.available_to_sell,
-        'Rata2 Keluar/Bln': item.avg_monthly_out,
+        'Rata2 Jual/Bln': item.avg_monthly_out,
+        'Jual Bln Terakhir': item.last_month_out,
+        'Acuan MAX(Rata2; Terakhir)': item.max_avg_or_last_out,
         Status: analysis.label,
         'Rekomendasi Beli (Pcs)': analysis.suggestedBuyQty,
         'Transfer Cabang': analysis.transferNote ?? '-',
@@ -894,23 +904,24 @@ export function AdminPurchasingPanel({
             )}
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="block space-y-1">
               <span className="text-[11px] font-semibold text-[var(--ink-secondary)]">
-                Periode Tarik Data
+                Periode Bulan Kalender Penuh
               </span>
               <select
                 disabled={!canManage}
                 value={activeSettings.analysis_months}
                 onChange={(e) => {
-                  const m = Number(e.target.value) as 3 | 6 | 12;
+                  const m = Number(e.target.value) as 3 | 5 | 6 | 12;
                   setFormulaDraft({ ...activeSettings, analysis_months: m });
                 }}
                 className="min-h-10 w-full rounded-xl border border-[var(--border-subtle)] bg-white px-3 text-xs font-semibold text-[var(--ink-primary)] disabled:bg-[var(--bg-subtle)]"
               >
-                <option value={3}>3 Bulan Terakhir</option>
-                <option value={6}>6 Bulan Terakhir</option>
-                <option value={12}>12 Bulan Terakhir</option>
+                <option value={3}>3 Bulan Penuh Terakhir</option>
+                <option value={5}>5 Bulan Penuh Terakhir</option>
+                <option value={6}>6 Bulan Penuh Terakhir</option>
+                <option value={12}>12 Bulan Penuh Terakhir</option>
               </select>
             </label>
 
@@ -954,7 +965,48 @@ export function AdminPurchasingPanel({
 
             <label className="block space-y-1">
               <span className="text-[11px] font-semibold text-[var(--ink-secondary)]">
-                Target Buffer Stok (Hari)
+                Medium Moving ≥ (Pcs/bln)
+              </span>
+              <input
+                type="text"
+                inputMode="numeric"
+                disabled={!canManage}
+                value={formatDotInput(activeSettings.medium_monthly_min)}
+                onChange={(e) =>
+                  setFormulaDraft({
+                    ...activeSettings,
+                    medium_monthly_min: parseDigits(e.target.value),
+                  })
+                }
+                className="tabular-nums min-h-10 w-full rounded-xl border border-[var(--border-subtle)] bg-white px-3 text-xs font-bold text-[var(--ink-primary)] disabled:bg-[var(--bg-subtle)]"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] font-semibold text-[var(--ink-secondary)]">
+                Slow Rutin Min. (Bulan Laku)
+              </span>
+              <input
+                type="text"
+                inputMode="numeric"
+                disabled={!canManage}
+                value={formatDotInput(activeSettings.slow_rutin_min_months)}
+                onChange={(e) =>
+                  setFormulaDraft({
+                    ...activeSettings,
+                    slow_rutin_min_months: Math.max(
+                      1,
+                      Math.min(activeSettings.analysis_months, parseDigits(e.target.value) || 1)
+                    ),
+                  })
+                }
+                className="tabular-nums min-h-10 w-full rounded-xl border border-[var(--border-subtle)] bg-white px-3 text-xs font-bold text-[var(--ink-primary)] disabled:bg-[var(--bg-subtle)]"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] font-semibold text-[var(--ink-secondary)]">
+                Target Buffer Min Stok (Hari)
               </span>
               <input
                 type="text"
@@ -973,21 +1025,23 @@ export function AdminPurchasingPanel({
 
             <label className="block space-y-1">
               <span className="text-[11px] font-semibold text-[var(--ink-secondary)]">
-                Dead Stock &gt; (Hari)
+                Dasar Hitung Min Stok (Pilihan)
               </span>
-              <input
-                type="text"
-                inputMode="numeric"
+              <select
                 disabled={!canManage}
-                value={formatDotInput(activeSettings.dead_stock_days)}
+                value={activeSettings.min_stock_basis}
                 onChange={(e) =>
                   setFormulaDraft({
                     ...activeSettings,
-                    dead_stock_days: parseDigits(e.target.value),
+                    min_stock_basis: e.target.value as MinStockBasis,
                   })
                 }
-                className="tabular-nums min-h-10 w-full rounded-xl border border-[var(--border-subtle)] bg-white px-3 text-xs font-bold text-[var(--ink-primary)] disabled:bg-[var(--bg-subtle)]"
-              />
+                className="min-h-10 w-full rounded-xl border border-[var(--border-subtle)] bg-white px-3 text-xs font-semibold text-[var(--ink-primary)] disabled:bg-[var(--bg-subtle)]"
+              >
+                <option value="MAX_AVG_LAST">MAX(Rata2; Bln Terakhir) — Antisipasi Naik</option>
+                <option value="AVG_ONLY">Rata-rata N Bulan — Hemat Stok</option>
+                <option value="BLENDED">Jalan Tengah (Rata2 + MAX ÷ 2)</option>
+              </select>
             </label>
 
             <label className="block space-y-1">
@@ -1013,8 +1067,12 @@ export function AdminPurchasingPanel({
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
             <p className="text-[11px] text-[var(--ink-muted)]">
-              Catatan: Mutasi pemindahan antar gudang otomatis dikeluarkan dari angka penjualan agar
-              barang pindah cabang tidak dianggap laku terjual.
+              Sumber: Pengiriman Pesanan Accurate (`/delivery-order`) per bulan penuh. Klasifikasi
+              memakai <strong>MAX(Rata2 {activeSettings.analysis_months} Bln; Bln Terakhir)</strong>{' '}
+              • &lt; {formatNumber(activeSettings.medium_monthly_min)} Pcs: laku{' '}
+              {activeSettings.slow_rutin_min_months}–{activeSettings.analysis_months} bln (Rutin),
+              2–{Math.max(2, activeSettings.slow_rutin_min_months - 1)} bln (Musiman), 1 bln
+              (Jarang), 0 Pcs (Stagnan).
             </p>
             {canManage && (
               <button
@@ -1248,16 +1306,18 @@ export function AdminPurchasingPanel({
 
             {mode === 'stock_setting' && (
               <>
-                {(
-                  [
-                    ['ALL', 'Semua Pergerakan'],
-                    ['SUPER_FAST', 'Super Fast'],
-                    ['FAST', 'Fast Moving'],
-                    ['SLOW_MONTHLY', 'Slow Rutin'],
-                    ['DEAD_STOCK', 'Dead Stock'],
-                    ['UNSET', 'Belum Diidentifikasi'],
-                  ] as const
-                ).map(([k, lbl]) => (
+                <button
+                  type="button"
+                  onClick={() => setMoveFilter('ALL')}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                    moveFilter === 'ALL'
+                      ? 'bg-[var(--brand-700)] text-white'
+                      : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:bg-black/[0.06]'
+                  }`}
+                >
+                  Semua Pergerakan
+                </button>
+                {ORDERED_MOVE_TYPES.map((k) => (
                   <button
                     key={k}
                     type="button"
@@ -1268,7 +1328,7 @@ export function AdminPurchasingPanel({
                         : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:bg-black/[0.06]'
                     }`}
                   >
-                    {lbl}
+                    {MOVE_TYPE_META[k].shortLabel}
                   </button>
                 ))}
               </>
@@ -1446,12 +1506,12 @@ export function AdminPurchasingPanel({
                 <tr>
                   <th className="px-4 py-3">Kode & Nama Barang</th>
                   <th className="px-3 py-3 text-right">
-                    Net Keluar ({activeSettings.analysis_months} Bln)
+                    Total Jual ({activeSettings.analysis_months} Bln)
                   </th>
-                  <th className="px-3 py-3 text-right">Rata2 / Bln</th>
+                  <th className="px-3 py-3 text-right">Rata2 vs Bln Terakhir</th>
                   <th className="px-3 py-3 text-right">Stok Saat Ini</th>
                   <th className="px-3 py-3">Status Tersimpan</th>
-                  <th className="px-3 py-3">Hitungan Accurate</th>
+                  <th className="px-3 py-3">Hitungan Accurate & Min Stok</th>
                   {canManage && <th className="px-4 py-3 text-right">Aksi</th>}
                 </tr>
               </thead>
@@ -1474,24 +1534,23 @@ export function AdminPurchasingPanel({
                         <div className="font-bold text-[var(--ink-primary)]">
                           {item.nama_produk}
                         </div>
-                        {item.transfer_out_period > 0 && (
-                          <p className="mt-0.5 text-[10px] text-[var(--ink-muted)]">
-                            Keluar kotor {formatNumber(item.qty_out_raw_period)} − pemindahan{' '}
-                            {formatNumber(item.transfer_out_period)} Pcs
-                          </p>
-                        )}
                       </td>
                       <td className="tabular-nums px-3 py-3 text-right align-top">
                         <div className="font-semibold text-[var(--ink-primary)]">
                           {formatNumber(item.net_out_period)} Pcs
                         </div>
                         <div className="text-[10px] text-[var(--ink-muted)]">
-                          {item.active_months_count}/{item.period_months} bln aktif
+                          Laku {item.active_months_count}/{item.period_months} bln
                         </div>
                       </td>
                       <td className="tabular-nums px-3 py-3 text-right align-top">
                         <div className="font-bold text-[var(--ink-primary)]">
-                          {formatNumber(item.avg_monthly_out)}/bln
+                          Acuan MAX {formatNumber(formulaRec.maxRate)}/bln
+                        </div>
+                        <div className="text-[10px] text-[var(--ink-muted)]">
+                          Rata2 {formatNumber(item.avg_monthly_out)} •{' '}
+                          {item.last_month_label ?? 'Bln Terakhir'}{' '}
+                          {formatNumber(item.last_month_out)}
                         </div>
                         <div className="text-[10px] text-[var(--ink-muted)]">
                           Jgj {formatNumber(item.jogja_out_monthly)} • Smg{' '}
@@ -1532,9 +1591,15 @@ export function AdminPurchasingPanel({
                             >
                               {recMeta.label}
                             </span>
-                            <div className="tabular-nums mt-1 text-[11px] font-semibold text-[var(--ink-primary)]">
+                            <div className="tabular-nums mt-1 text-[11px] font-bold text-[var(--ink-primary)]">
                               Min Jgj {formatNumber(formulaRec.jogjaMin)} · Smg{' '}
                               {formatNumber(formulaRec.semarangMin)}
+                            </div>
+                            <div className="tabular-nums text-[10px] text-[var(--ink-muted)]">
+                              Dari Rata2: {formatNumber(formulaRec.jogjaMinFromAvg)} /{' '}
+                              {formatNumber(formulaRec.smgMinFromAvg)} • MAX:{' '}
+                              {formatNumber(formulaRec.jogjaMinFromMax)} /{' '}
+                              {formatNumber(formulaRec.smgMinFromMax)}
                             </div>
                           </>
                         ) : (
@@ -1769,8 +1834,15 @@ export function AdminPurchasingPanel({
                   </p>
                   <p className="tabular-nums text-[11px] text-emerald-800">
                     Min Jogja {formatNumber(editingItem.formulaRec.jogjaMin)} · Min Semarang{' '}
-                    {formatNumber(editingItem.formulaRec.semarangMin)} (rata2 keluar{' '}
+                    {formatNumber(editingItem.formulaRec.semarangMin)} (MAX{' '}
+                    {formatNumber(editingItem.formulaRec.maxRate)}/bln · Rata2{' '}
                     {formatNumber(editingItem.item.avg_monthly_out)}/bln)
+                  </p>
+                  <p className="tabular-nums text-[10px] text-emerald-700">
+                    Pembanding Buffer: Rata2 ({formatNumber(editingItem.formulaRec.jogjaMinFromAvg)}/
+                    {formatNumber(editingItem.formulaRec.smgMinFromAvg)}) • MAX (
+                    {formatNumber(editingItem.formulaRec.jogjaMinFromMax)}/
+                    {formatNumber(editingItem.formulaRec.smgMinFromMax)})
                   </p>
                 </div>
                 <button
@@ -1797,11 +1869,11 @@ export function AdminPurchasingPanel({
                 onChange={(e) => setEditMoveType(e.target.value as StockMoveType)}
                 className="min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-white px-3 text-sm font-medium text-[var(--ink-primary)]"
               >
-                <option value="SUPER_FAST">Super Fast Moving</option>
-                <option value="FAST">Fast Moving</option>
-                <option value="SLOW_MONTHLY">Slow Moving Rutin Bulanan</option>
-                <option value="DEAD_STOCK">Slow Moving Dead Stock</option>
-                <option value="UNSET">Belum Diidentifikasi</option>
+                {ORDERED_MOVE_TYPES.map((k) => (
+                  <option key={k} value={k}>
+                    {MOVE_TYPE_META[k].label}
+                  </option>
+                ))}
               </select>
             </label>
 

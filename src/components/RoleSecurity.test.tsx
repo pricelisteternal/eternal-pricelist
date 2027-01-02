@@ -921,6 +921,25 @@ describe('Role-based access control & approval workflow', () => {
       expect(screen.getByText(/Pengaturan stok .* disimpan\./i)).toBeInTheDocument();
     });
 
+    // Verify Analisa 6 Bln & Rumus shows Medium Moving threshold + 3 min-stock basis options
+    await user.click(screen.getByRole('button', { name: /Analisa 6 Bln & Rumus/i }));
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Medium Moving/i)).toHaveValue('20.000');
+    });
+    const basisSelect = screen.getByLabelText(/Dasar Hitung Min Stok/i) as HTMLSelectElement;
+    expect(Array.from(basisSelect.options).map((o) => o.value)).toEqual([
+      'MAX_AVG_LAST',
+      'AVG_ONLY',
+      'BLENDED',
+    ]);
+    await user.selectOptions(basisSelect, 'BLENDED');
+    await user.click(screen.getByRole('button', { name: /Simpan Rumus/i }));
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Rumus & ambang klasifikasi 7 tier pergerakan berhasil disimpan\./i)
+      ).toBeInTheDocument();
+    });
+
     // Check Harga Supplier works for PEMBELIAN even without payload/pricelist
     await user.click(screen.getByRole('button', { name: /Harga Supplier/i }));
     await waitFor(() => {

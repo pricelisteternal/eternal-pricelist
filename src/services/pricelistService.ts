@@ -12,6 +12,7 @@ import type {
   ChannelMarkups,
   HppChangeRequest,
   HppChangeSource,
+  MinStockBasis,
   PricelistPayload,
   PricelistProduct,
   ProductStockProfile,
@@ -27,7 +28,7 @@ import type {
   StockSyncResult,
   UserRole,
 } from '../types/pricing';
-import { calculateTierPrices, ceilRupiah } from '../utils/pricing';
+import { calculateTierPrices, ceilRupiah, formatNumber } from '../utils/pricing';
 import { computeFormulaRecommendation } from '../utils/purchasing';
 
 const DEFAULT_ROLE_PERMISSIONS: Record<string, RolePermissions> = {
@@ -471,9 +472,12 @@ function createInitialDemoStore(): DemoStore {
   const purchasingSettings: PurchasingSettings = {
     analysis_months: 6,
     super_fast_monthly_min: 70000,
-    fast_monthly_min: 20000,
+    fast_monthly_min: 30000,
+    medium_monthly_min: 20000,
+    slow_rutin_min_months: 4,
     dead_stock_days: 90,
     target_buffer_days: 15,
+    min_stock_basis: 'MAX_AVG_LAST',
     apply_mode: 'OPTIONAL',
     last_stock_sync_at: new Date().toISOString(),
     last_analytics_sync_at: new Date().toISOString(),
@@ -495,17 +499,22 @@ function createInitialDemoStore(): DemoStore {
       period_start_date: '2026-07-01',
       period_end_date: '2026-12-31',
       qty_in_period: 540000,
-      qty_out_raw_period: 561800,
-      transfer_out_period: 29000,
-      net_out_period: 532800,
-      avg_monthly_out: 88800,
-      jogja_out_monthly: 48800,
-      semarang_out_monthly: 40000,
+      qty_out_raw_period: 495000,
+      transfer_out_period: 0,
+      net_out_period: 495000,
+      avg_monthly_out: 82500,
+      last_month_out: 88800,
+      last_month_jogja_out: 49800,
+      last_month_semarang_out: 39000,
+      last_month_label: 'Des 2026',
+      max_avg_or_last_out: 88800,
+      jogja_out_monthly: 46500,
+      semarang_out_monthly: 36000,
       active_months_count: 6,
       days_since_last_out: 1,
       recommended_move_type: 'SUPER_FAST',
-      recommended_jogja_min: 24500,
-      recommended_semarang_min: 20000,
+      recommended_jogja_min: 25000,
+      recommended_semarang_min: 19500,
       stock_synced_at: new Date().toISOString(),
       analytics_synced_at: new Date().toISOString(),
     };
@@ -525,17 +534,22 @@ function createInitialDemoStore(): DemoStore {
       period_start_date: '2026-07-01',
       period_end_date: '2026-12-31',
       qty_in_period: 1300000,
-      qty_out_raw_period: 1275396,
-      transfer_out_period: 9000,
-      net_out_period: 1266396,
-      avg_monthly_out: 211066,
-      jogja_out_monthly: 110000,
-      semarang_out_monthly: 101066,
+      qty_out_raw_period: 1122000,
+      transfer_out_period: 0,
+      net_out_period: 1122000,
+      avg_monthly_out: 187000,
+      last_month_out: 211066,
+      last_month_jogja_out: 115000,
+      last_month_semarang_out: 96066,
+      last_month_label: 'Des 2026',
+      max_avg_or_last_out: 211066,
+      jogja_out_monthly: 102000,
+      semarang_out_monthly: 85000,
       active_months_count: 6,
       days_since_last_out: 1,
       recommended_move_type: 'SUPER_FAST',
-      recommended_jogja_min: 55000,
-      recommended_semarang_min: 50500,
+      recommended_jogja_min: 57500,
+      recommended_semarang_min: 48500,
       stock_synced_at: new Date().toISOString(),
       analytics_synced_at: new Date().toISOString(),
     };
@@ -555,17 +569,22 @@ function createInitialDemoStore(): DemoStore {
       period_start_date: '2026-07-01',
       period_end_date: '2026-12-31',
       qty_in_period: 250000,
-      qty_out_raw_period: 235000,
-      transfer_out_period: 4000,
-      net_out_period: 231000,
-      avg_monthly_out: 38500,
-      jogja_out_monthly: 23000,
-      semarang_out_monthly: 15500,
+      qty_out_raw_period: 210000,
+      transfer_out_period: 0,
+      net_out_period: 210000,
+      avg_monthly_out: 35000,
+      last_month_out: 39000,
+      last_month_jogja_out: 24000,
+      last_month_semarang_out: 15000,
+      last_month_label: 'Des 2026',
+      max_avg_or_last_out: 39000,
+      jogja_out_monthly: 21000,
+      semarang_out_monthly: 14000,
       active_months_count: 6,
       days_since_last_out: 2,
       recommended_move_type: 'FAST',
-      recommended_jogja_min: 11500,
-      recommended_semarang_min: 8000,
+      recommended_jogja_min: 12000,
+      recommended_semarang_min: 7500,
       stock_synced_at: new Date().toISOString(),
       analytics_synced_at: new Date().toISOString(),
     };
@@ -2077,6 +2096,13 @@ export async function fetchPurchasingStockWorkspace(
           transfer_out_period: sp?.transfer_out_period ?? 0,
           net_out_period: sp?.net_out_period ?? 0,
           avg_monthly_out: sp?.avg_monthly_out ?? 0,
+          last_month_out: sp?.last_month_out ?? 0,
+          last_month_jogja_out: sp?.last_month_jogja_out ?? 0,
+          last_month_semarang_out: sp?.last_month_semarang_out ?? 0,
+          last_month_label: sp?.last_month_label ?? 'Des 2026',
+          max_avg_or_last_out:
+            sp?.max_avg_or_last_out ??
+            Math.max(sp?.avg_monthly_out ?? 0, sp?.last_month_out ?? 0),
           jogja_out_monthly: sp?.jogja_out_monthly ?? 0,
           semarang_out_monthly: sp?.semarang_out_monthly ?? 0,
           active_months_count: sp?.active_months_count ?? 0,
@@ -2139,8 +2165,11 @@ export async function syncAccurateStockAnalytics(
   months?: number,
   onProgress?: (label: string) => void
 ): Promise<StockAnalyticsSyncResult> {
+  const validMonths = (m: number | undefined): 3 | 5 | 6 | 12 =>
+    m === 3 || m === 5 || m === 6 || m === 12 ? m : 6;
+
   if (!isSupabaseConfigured || !supabase) {
-    const useMonths = (months && [3, 6, 12].includes(months) ? months : demoStore.purchasingSettings.analysis_months) as 3 | 6 | 12;
+    const useMonths = validMonths(months ?? demoStore.purchasingSettings.analysis_months);
     demoStore.purchasingSettings.analysis_months = useMonths;
     demoStore.purchasingSettings.last_analytics_sync_at = new Date().toISOString();
     for (const p of demoStore.products) {
@@ -2181,51 +2210,86 @@ export async function syncAccurateStockAnalytics(
     };
   }
 
-  let offset = 0;
-  const limit = 30;
-  let totalProducts = 0;
-  let processedTotal = 0;
-  let upsertedTotal = 0;
-  let dbName = 'Accurate Online';
-  let resolvedMonths = months ?? 6;
-  let cachedTransferMap: Record<string, { total: number; jogja: number }> | undefined;
+  onProgress?.('Mengambil daftar Pengiriman Pesanan Accurate...');
+  const { data: listData, error: listErr } = await supabase.functions.invoke('sync-accurate', {
+    body: {
+      action: 'list_delivery_orders',
+      ...(months ? { months } : {}),
+    },
+  });
+  if (listErr) throw new Error(await extractInvokeErrorMessage(listErr));
+  if (listData?.error) throw new Error(String(listData.error));
 
-  while (true) {
-    onProgress?.(
-      totalProducts > 0
-        ? `Analisa mutasi Accurate (${processedTotal}/${totalProducts} barang)...`
-        : 'Memulai analisa mutasi stok Accurate...'
-    );
-    const { data, error } = await supabase.functions.invoke('sync-accurate', {
+  const dbName = String(listData?.dbName ?? 'Accurate Online');
+  const resolvedMonths = validMonths(Number(listData?.months ?? months));
+  const startIso = String(listData?.startIso ?? '');
+  const endIso = String(listData?.endIso ?? '');
+  const monthBuckets = (listData?.monthBuckets ?? []) as Array<{
+    key: string;
+    label: string;
+  }>;
+  const deliveryOrders = (listData?.deliveryOrders ?? []) as Array<{
+    id: number;
+    monthKey: string;
+  }>;
+
+  // Map[kodeKey][monthKey] = { total, jogja, semarang }
+  const salesByKode: Record<
+    string,
+    Record<string, { total: number; jogja: number; semarang: number }>
+  > = {};
+
+  const batchSize = 55;
+  for (let i = 0; i < deliveryOrders.length; i += batchSize) {
+    const chunk = deliveryOrders.slice(i, i + batchSize);
+    const done = Math.min(i + chunk.length, deliveryOrders.length);
+    onProgress?.(`Membaca Pengiriman Pesanan Accurate (${formatNumber(done)}/${formatNumber(deliveryOrders.length)} SJ)...`);
+
+    const { data: scanData, error: scanErr } = await supabase.functions.invoke('sync-accurate', {
       body: {
-        action: 'sync_stock_analytics',
-        offset,
-        limit,
-        ...(months ? { months } : {}),
-        ...(cachedTransferMap ? { transferMap: cachedTransferMap } : {}),
+        action: 'scan_delivery_batch',
+        orders: chunk,
       },
     });
-    if (error) throw new Error(await extractInvokeErrorMessage(error));
-    if (data?.error) throw new Error(String(data.error));
+    if (scanErr) throw new Error(await extractInvokeErrorMessage(scanErr));
+    if (scanData?.error) throw new Error(String(scanData.error));
 
-    dbName = String(data?.dbName ?? dbName);
-    resolvedMonths = Number(data?.months ?? resolvedMonths);
-    totalProducts = Number(data?.totalProducts ?? totalProducts);
-    processedTotal += Number(data?.processedCount ?? 0);
-    upsertedTotal += Number(data?.upsertedCount ?? 0);
-    if (offset === 0 && data?.transferMap) {
-      cachedTransferMap = data.transferMap as Record<string, { total: number; jogja: number }>;
+    const chunkSales = (scanData?.salesByKode ?? {}) as Record<
+      string,
+      Record<string, { total: number; jogja: number; semarang: number }>
+    >;
+    for (const [kode, mObj] of Object.entries(chunkSales)) {
+      if (!salesByKode[kode]) salesByKode[kode] = {};
+      for (const [mKey, vals] of Object.entries(mObj)) {
+        const prev = salesByKode[kode][mKey] ?? { total: 0, jogja: 0, semarang: 0 };
+        prev.total += Number(vals.total ?? 0);
+        prev.jogja += Number(vals.jogja ?? 0);
+        prev.semarang += Number(vals.semarang ?? 0);
+        salesByKode[kode][mKey] = prev;
+      }
     }
-    if (!data?.hasMore) break;
-    offset = Number(data?.nextOffset ?? offset + limit);
   }
 
+  onProgress?.('Menyimpan rekap pergerakan 7 kategori...');
+  const { data: saveData, error: saveErr } = await supabase.functions.invoke('sync-accurate', {
+    body: {
+      action: 'save_delivery_analytics',
+      months: resolvedMonths,
+      startIso,
+      endIso,
+      monthBuckets,
+      salesByKode,
+    },
+  });
+  if (saveErr) throw new Error(await extractInvokeErrorMessage(saveErr));
+  if (saveData?.error) throw new Error(String(saveData.error));
+
   return {
-    dbName,
+    dbName: String(saveData?.dbName ?? dbName),
     months: resolvedMonths,
-    totalProducts,
-    processedCount: processedTotal,
-    upsertedCount: upsertedTotal,
+    totalProducts: Number(saveData?.totalProducts ?? 0),
+    processedCount: deliveryOrders.length,
+    upsertedCount: Number(saveData?.upsertedCount ?? 0),
   };
 }
 
@@ -2253,6 +2317,11 @@ export async function saveProductStockSetting(params: {
         transfer_out_period: 0,
         net_out_period: 0,
         avg_monthly_out: 0,
+        last_month_out: 0,
+        last_month_jogja_out: 0,
+        last_month_semarang_out: 0,
+        last_month_label: 'Des 2026',
+        max_avg_or_last_out: 0,
         jogja_out_monthly: 0,
         semarang_out_monthly: 0,
         active_months_count: 0,
@@ -2274,19 +2343,22 @@ export async function saveProductStockSetting(params: {
   const { error } = await supabase.rpc('save_product_stock_setting', {
     p_product_id: params.product_id,
     p_move_type: params.move_type,
-    p_jogja_min: Math.max(0, params.jogja_min_stock),
-    p_semarang_min: Math.max(0, params.semarang_min_stock),
+    p_jogja_min_stock: Math.max(0, params.jogja_min_stock),
+    p_semarang_min_stock: Math.max(0, params.semarang_min_stock),
     p_locked_manual: params.locked_manual,
   });
   if (error) throw new Error(error.message);
 }
 
 export async function savePurchasingSettings(params: {
-  analysis_months: 3 | 6 | 12;
+  analysis_months: 3 | 5 | 6 | 12;
   super_fast_monthly_min: number;
   fast_monthly_min: number;
+  medium_monthly_min: number;
+  slow_rutin_min_months: number;
   dead_stock_days: number;
   target_buffer_days: number;
+  min_stock_basis: MinStockBasis;
   apply_mode: StockApplyMode;
 }): Promise<void> {
   if (!isSupabaseConfigured || !supabase) {
@@ -2301,8 +2373,11 @@ export async function savePurchasingSettings(params: {
     p_analysis_months: params.analysis_months,
     p_super_fast_monthly_min: params.super_fast_monthly_min,
     p_fast_monthly_min: params.fast_monthly_min,
+    p_medium_monthly_min: params.medium_monthly_min,
+    p_slow_rutin_min_months: params.slow_rutin_min_months,
     p_dead_stock_days: params.dead_stock_days,
     p_target_buffer_days: params.target_buffer_days,
+    p_min_stock_basis: params.min_stock_basis,
     p_apply_mode: params.apply_mode,
   });
   if (error) throw new Error(error.message);
@@ -2318,9 +2393,29 @@ export async function applyRecommendedStockMovements(
       if (!sp) continue;
       if (productIds && !productIds.includes(p.id)) continue;
       if (!productIds && sp.locked_manual) continue;
-      sp.move_type = sp.recommended_move_type;
-      sp.jogja_min_stock = sp.recommended_jogja_min;
-      sp.semarang_min_stock = sp.recommended_semarang_min;
+      const rec = computeFormulaRecommendation(
+        {
+          ...sp,
+          product_id: p.id,
+          kode_barang: p.kode_barang,
+          nama_produk: p.nama_produk,
+          category_id: p.category_id,
+          category_name: '',
+          satuan: p.satuan,
+          best_supplier_name: null,
+          best_supplier_price: null,
+          best_supplier_date: null,
+          best_supplier_invoice: null,
+          supplier_count: 0,
+        },
+        demoStore.purchasingSettings
+      );
+      sp.move_type = rec.moveType;
+      sp.jogja_min_stock = rec.jogjaMin;
+      sp.semarang_min_stock = rec.semarangMin;
+      sp.recommended_move_type = rec.moveType;
+      sp.recommended_jogja_min = rec.jogjaMin;
+      sp.recommended_semarang_min = rec.semarangMin;
       sp.locked_manual = false;
       count += 1;
     }
@@ -2331,5 +2426,6 @@ export async function applyRecommendedStockMovements(
     p_product_ids: productIds ?? null,
   });
   if (error) throw new Error(error.message);
+  if (typeof data === 'number') return data;
   return Number((data as { updated_count?: number } | null)?.updated_count ?? 0);
 }

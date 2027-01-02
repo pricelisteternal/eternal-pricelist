@@ -234,15 +234,27 @@ export interface AccurateSupplierSyncResult {
   supplierCount: number;
 }
 
-export type StockMoveType = 'SUPER_FAST' | 'FAST' | 'SLOW_MONTHLY' | 'DEAD_STOCK' | 'UNSET';
+export type StockMoveType =
+  | 'SUPER_FAST'
+  | 'FAST'
+  | 'MEDIUM'
+  | 'SLOW_MONTHLY'
+  | 'SLOW_SEASONAL'
+  | 'SLOW_RARE'
+  | 'DEAD_STOCK'
+  | 'UNSET';
 export type StockApplyMode = 'OPTIONAL' | 'AUTO_UNLOCKED';
+export type MinStockBasis = 'MAX_AVG_LAST' | 'AVG_ONLY' | 'BLENDED';
 
 export interface PurchasingSettings {
-  analysis_months: 3 | 6 | 12;
+  analysis_months: 3 | 5 | 6 | 12;
   super_fast_monthly_min: number;
   fast_monthly_min: number;
+  medium_monthly_min: number;
+  slow_rutin_min_months: number;
   dead_stock_days: number;
   target_buffer_days: number;
+  min_stock_basis: MinStockBasis;
   apply_mode: StockApplyMode;
   last_stock_sync_at: string | null;
   last_analytics_sync_at: string | null;
@@ -272,6 +284,11 @@ export interface ProductStockProfile {
   transfer_out_period: number;
   net_out_period: number;
   avg_monthly_out: number;
+  last_month_out: number;
+  last_month_jogja_out: number;
+  last_month_semarang_out: number;
+  last_month_label: string | null;
+  max_avg_or_last_out: number;
   jogja_out_monthly: number;
   semarang_out_monthly: number;
   active_months_count: number;

@@ -1,4 +1,5 @@
 import type {
+  MinStockBasis,
   ProductStockProfile,
   PurchasingSettings,
   StockMoveType,
@@ -7,29 +8,60 @@ import { formatNumber } from './pricing';
 
 export const MOVE_TYPE_META: Record<
   StockMoveType,
-  { label: string; badgeClass: string }
+  { label: string; shortLabel: string; badgeClass: string }
 > = {
   SUPER_FAST: {
     label: 'Super Fast Moving',
+    shortLabel: 'Super Fast',
     badgeClass: 'border-rose-200 bg-rose-50 text-rose-700',
   },
   FAST: {
     label: 'Fast Moving',
+    shortLabel: 'Fast Moving',
+    badgeClass: 'border-orange-200 bg-orange-50 text-orange-700',
+  },
+  MEDIUM: {
+    label: 'Medium Moving',
+    shortLabel: 'Medium',
     badgeClass: 'border-sky-200 bg-sky-50 text-sky-700',
   },
   SLOW_MONTHLY: {
-    label: 'Slow Moving Rutin Bulanan',
+    label: 'Slow - Rutin Tiap Bulan',
+    shortLabel: 'Slow Rutin',
     badgeClass: 'border-violet-200 bg-violet-50 text-violet-700',
   },
+  SLOW_SEASONAL: {
+    label: 'Slow - Kadang / Musiman',
+    shortLabel: 'Slow Musiman',
+    badgeClass: 'border-amber-200 bg-amber-50 text-amber-800',
+  },
+  SLOW_RARE: {
+    label: 'Slow - Jarang Sekali',
+    shortLabel: 'Slow Jarang',
+    badgeClass: 'border-slate-200 bg-slate-100 text-slate-700',
+  },
   DEAD_STOCK: {
-    label: 'Slow Moving Dead Stock',
+    label: 'Stagnan / Dead Stock',
+    shortLabel: 'Stagnan / Dead',
     badgeClass: 'border-gray-200 bg-gray-100 text-gray-600',
   },
   UNSET: {
     label: 'Belum Diidentifikasi',
+    shortLabel: 'Belum Diset',
     badgeClass: 'border-gray-200 bg-gray-50 text-gray-500',
   },
 };
+
+export const ORDERED_MOVE_TYPES: StockMoveType[] = [
+  'SUPER_FAST',
+  'FAST',
+  'MEDIUM',
+  'SLOW_MONTHLY',
+  'SLOW_SEASONAL',
+  'SLOW_RARE',
+  'DEAD_STOCK',
+  'UNSET',
+];
 
 export type StockActionKind = 'BUY' | 'TRANSFER' | 'SAFE' | 'UNMONITORED';
 
@@ -68,7 +100,11 @@ export function analyzeStockProfile(item: ProductStockProfile): StockStatusAnaly
   const jogjaSurplus = Math.max(0, jogja - jogjaMin);
   const smgSurplus = Math.max(0, smg - smgMin);
 
-  const dailyOut = Number(item.avg_monthly_out ?? 0) / 30;
+  const refMonthlyRate = Math.max(
+    Number(item.avg_monthly_out ?? 0),
+    Number(item.last_month_out ?? 0)
+  );
+  const dailyOut = refMonthlyRate / 30;
   const daysOfStockLeft = dailyOut > 0 ? Math.round((totalStock / dailyOut) * 10) / 10 : null;
 
   if (item.move_type === 'DEAD_STOCK') {
@@ -80,7 +116,7 @@ export function analyzeStockProfile(item: ProductStockProfile): StockStatusAnaly
       jogjaSurplus,
       smgSurplus,
       action: 'UNMONITORED',
-      label: 'Dead Stock (Hold)',
+      label: 'Stagnan / Dead Stock (Hold)',
       transferNote: null,
       transferFrom: null,
       transferTo: null,
@@ -156,8 +192,7 @@ export function analyzeStockProfile(item: ProductStockProfile): StockStatusAnaly
   }
 
   if (jogjaLow || smgLow || totalStock <= totalMin) {
-    const monthlyTarget = Number(item.avg_monthly_out ?? 0);
-    const targetLevel = Math.max(totalMin * 1.5, monthlyTarget);
+    const targetLevel = Math.max(totalMin * 1.5, refMonthlyRate);
     const rawOrder = Math.max(500, targetLevel - totalStock);
     const step = rawOrder >= 2000 ? 500 : 100;
     const suggestedBuyQty = Math.ceil(rawOrder / step) * step;
@@ -201,54 +236,112 @@ export function analyzeStockProfile(item: ProductStockProfile): StockStatusAnaly
   };
 }
 
+export interface FormulaRecommendation {
+  moveType: StockMoveType;
+  maxRate: number;
+  jogjaMin: number;
+  semarangMin: number;
+  jogjaMinFromAvg: number;
+  smgMinFromAvg: number;
+  jogjaMinFromMax: number;
+  smgMinFromMax: number;
+  jogjaMinFromBlended: number;
+  smgMinFromBlended: number;
+}
+
+function roundBufferStep(val: number): number {
+  if (val <= 0) return 0;
+  const step = val >= 2000 ? 500 : 100;
+  return Math.ceil(val / step) * step;
+}
+
+function pickBasisRate(avgRate: number, lastRate: number, basis: MinStockBasis): number {
+  if (basis === 'AVG_ONLY') return avgRate;
+  if (basis === 'BLENDED') return lastRate > avgRate ? (avgRate + lastRate) / 2 : avgRate;
+  return Math.max(avgRate, lastRate);
+}
+
 /**
- * Dynamically calculates recommended movement classification & warehouse minimums
- * from cached Accurate movement rates using the user's current formula settings.
+ * Computes 7-tier movement classification via MAX(Avg N Months, Last Full Month)
+ * and calculates suggested Jogja/Semarang minimum stock across all 3 basis modes.
  */
 export function computeFormulaRecommendation(
   item: ProductStockProfile,
   settings: PurchasingSettings
-): {
-  moveType: StockMoveType;
-  jogjaMin: number;
-  semarangMin: number;
-} {
+): FormulaRecommendation {
   const avgOut = Number(item.avg_monthly_out ?? 0);
+  const lastOut = Number(item.last_month_out ?? 0);
+  const netOut = Number(item.net_out_period ?? 0);
   const activeMonths = Number(item.active_months_count ?? 0);
-  const periodMonths = Number(item.period_months || settings.analysis_months || 6);
-  const daysSince = item.days_since_last_out ?? periodMonths * 30;
+  const maxRate = Math.max(avgOut, lastOut);
 
-  let moveType: StockMoveType = 'SLOW_MONTHLY';
-  if (avgOut <= 0 || daysSince > settings.dead_stock_days) {
+  const superFastMin = Number(settings.super_fast_monthly_min ?? 70000);
+  const fastMin = Number(settings.fast_monthly_min ?? 30000);
+  const mediumMin = Number(settings.medium_monthly_min ?? 20000);
+  const slowRutinMin = Math.max(1, Number(settings.slow_rutin_min_months ?? 4));
+
+  let moveType: StockMoveType;
+  if (netOut <= 0 && avgOut <= 0 && lastOut <= 0) {
     moveType = 'DEAD_STOCK';
-  } else if (
-    avgOut >= settings.super_fast_monthly_min &&
-    activeMonths >= Math.min(4, periodMonths)
-  ) {
+  } else if (maxRate >= superFastMin) {
     moveType = 'SUPER_FAST';
-  } else if (
-    avgOut >= settings.fast_monthly_min &&
-    activeMonths >= Math.min(3, periodMonths)
-  ) {
+  } else if (maxRate >= fastMin) {
     moveType = 'FAST';
-  } else {
+  } else if (maxRate >= mediumMin) {
+    moveType = 'MEDIUM';
+  } else if (activeMonths >= slowRutinMin) {
     moveType = 'SLOW_MONTHLY';
+  } else if (activeMonths >= 2) {
+    moveType = 'SLOW_SEASONAL';
+  } else if (activeMonths >= 1) {
+    moveType = 'SLOW_RARE';
+  } else {
+    moveType = 'DEAD_STOCK';
   }
 
-  const roundStep = (val: number) => {
-    if (val <= 0) return 0;
-    const step = val >= 2000 ? 500 : 100;
-    return Math.ceil(val / step) * step;
+  const bufferDays = Math.max(1, Number(settings.target_buffer_days ?? 15));
+  const jAvg = Number(item.jogja_out_monthly ?? 0);
+  const sAvg = Number(item.semarang_out_monthly ?? 0);
+  const jLast = Number(item.last_month_jogja_out ?? 0);
+  const sLast = Number(item.last_month_semarang_out ?? 0);
+
+  const calcMin = (basis: MinStockBasis, branchAvg: number, branchLast: number) => {
+    if (moveType === 'DEAD_STOCK') return 0;
+    const rate = pickBasisRate(branchAvg, branchLast, basis);
+    return roundBufferStep((rate / 30) * bufferDays);
   };
 
-  const jogjaMin =
-    moveType === 'DEAD_STOCK'
-      ? 0
-      : roundStep((Number(item.jogja_out_monthly ?? 0) / 30) * settings.target_buffer_days);
-  const semarangMin =
-    moveType === 'DEAD_STOCK'
-      ? 0
-      : roundStep((Number(item.semarang_out_monthly ?? 0) / 30) * settings.target_buffer_days);
+  const jogjaMinFromAvg = calcMin('AVG_ONLY', jAvg, jLast);
+  const smgMinFromAvg = calcMin('AVG_ONLY', sAvg, sLast);
+  const jogjaMinFromMax = calcMin('MAX_AVG_LAST', jAvg, jLast);
+  const smgMinFromMax = calcMin('MAX_AVG_LAST', sAvg, sLast);
+  const jogjaMinFromBlended = calcMin('BLENDED', jAvg, jLast);
+  const smgMinFromBlended = calcMin('BLENDED', sAvg, sLast);
 
-  return { moveType, jogjaMin, semarangMin };
+  const activeBasis: MinStockBasis = settings.min_stock_basis ?? 'MAX_AVG_LAST';
+  const jogjaMin =
+    activeBasis === 'AVG_ONLY'
+      ? jogjaMinFromAvg
+      : activeBasis === 'BLENDED'
+        ? jogjaMinFromBlended
+        : jogjaMinFromMax;
+  const semarangMin =
+    activeBasis === 'AVG_ONLY'
+      ? smgMinFromAvg
+      : activeBasis === 'BLENDED'
+        ? smgMinFromBlended
+        : smgMinFromMax;
+
+  return {
+    moveType,
+    maxRate,
+    jogjaMin,
+    semarangMin,
+    jogjaMinFromAvg,
+    smgMinFromAvg,
+    jogjaMinFromMax,
+    smgMinFromMax,
+    jogjaMinFromBlended,
+    smgMinFromBlended,
+  };
 }

@@ -348,7 +348,14 @@ Deno.serve(async (req) => {
 
           const allowed =
             (action === 'sync_categories' && Boolean(rolePerm?.can_edit_hpp)) ||
-            ((action === 'sync_stocks' || action === 'sync_stock_analytics') && Boolean(rolePerm?.can_manage_stock)) ||
+            ([
+              'sync_stocks',
+              'sync_stock_analytics',
+              'list_delivery_orders',
+              'scan_delivery_batch',
+              'save_delivery_analytics',
+            ].includes(action) &&
+              Boolean(rolePerm?.can_manage_stock)) ||
             (action === 'sync_suppliers' && Boolean(rolePerm?.can_view_supplier_prices || rolePerm?.can_manage_stock));
 
           if (!allowed) {
@@ -1378,11 +1385,11 @@ Deno.serve(async (req) => {
 
         if (jQty === undefined && sQty === undefined && !av) continue;
 
-        const jogjaStock = roundHpp2((jQty ?? 0) / conv);
-        const smgStock = roundHpp2((sQty ?? 0) / conv);
-        const transitStock = roundHpp2(tQty / conv);
+        const jogjaStock = roundHpp2((jQty ?? 0) * conv);
+        const smgStock = roundHpp2((sQty ?? 0) * conv);
+        const transitStock = roundHpp2(tQty * conv);
         const totalStock = roundHpp2(jogjaStock + smgStock);
-        const availableToSell = roundHpp2((av?.availableToSell ?? totalStock) / conv);
+        const availableToSell = roundHpp2((av?.availableToSell ?? 0) > 0 ? (av!.availableToSell * conv) : totalStock);
 
         rowsToUpsert.push({
           product_id: p.id,
@@ -1409,6 +1416,355 @@ Deno.serve(async (req) => {
         dbName: acc.dbName,
         upsertedCount,
         totalProducts: (dbProducts ?? []).length,
+      });
+    }
+
+    if (action === 'list_delivery_orders') {
+      const { data: settingsRow } = await adminClient
+        .from('purchasing_settings')
+        .select('analysis_months')
+        .eq('id', 1)
+        .maybeSingle();
+
+      const reqMonths = Number(payload.months ?? settingsRow?.analysis_months ?? 6);
+      const months = [3, 5, 6, 12].includes(reqMonths) ? reqMonths : 6;
+
+      // Build N full closed calendar months ending last closed month (Jakarta TZ)
+      const MONTH_NAMES_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Ags', 'Sep', 'Okt', 'Nov', 'Des'];
+      const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+      const [curYear, curMonth] = todayIso.split('-').map((x) => Number(x));
+      let endYear = curYear;
+      let endMonth = curMonth - 1;
+      if (endMonth <= 0) {
+        endMonth = 12;
+        endYear -= 1;
+      }
+
+      const monthBuckets: Array<{ key: string; label: string; startIso: string; endIso: string }> = [];
+      for (let i = months - 1; i >= 0; i -= 1) {
+        let m = endMonth - i;
+        let y = endYear;
+        while (m <= 0) {
+          m += 12;
+          y -= 1;
+        }
+        const mm = String(m).padStart(2, '0');
+        const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        monthBuckets.push({
+          key: `${y}-${mm}`,
+          label: `${MONTH_NAMES_ID[m - 1]} ${y}`,
+          startIso: `${y}-${mm}-01`,
+          endIso: `${y}-${mm}-${String(lastDay).padStart(2, '0')}`,
+        });
+      }
+
+      const startIso = monthBuckets[0].startIso;
+      const endIso = monthBuckets[monthBuckets.length - 1].endIso;
+      const startFmt = formatAccurateDate(startIso);
+
+      const deliveryOrders: Array<{ id: number; monthKey: string }> = [];
+      let dp = 1;
+      while (dp <= 50) {
+        const res = await acc.get(
+          `/delivery-order/list.do?fields=id,number,transDate&filter.transDate.op=GREATER_EQUAL_THAN&filter.transDate.val=${encodeURIComponent(startFmt)}&sp.sort=transDate|desc&sp.page=${dp}&sp.pageSize=100`
+        );
+        const rows = (res.d ?? []) as Array<{ id?: number; transDate?: string }>;
+        if (rows.length === 0) break;
+        let hitBefore = false;
+        for (const r of rows) {
+          const iso = parseAccurateDateToIso(r.transDate);
+          if (!iso) continue;
+          if (iso < startIso) {
+            hitBefore = true;
+            continue;
+          }
+          if (iso > endIso) continue;
+          if (r.id) {
+            deliveryOrders.push({ id: Number(r.id), monthKey: iso.slice(0, 7) });
+          }
+        }
+        if (hitBefore) break;
+        const pageCount = Number((res.sp as { pageCount?: number } | undefined)?.pageCount ?? 1);
+        if (dp >= pageCount) break;
+        dp += 1;
+      }
+
+      return jsonResponse(200, {
+        success: true,
+        dbName: acc.dbName,
+        months,
+        startIso,
+        endIso,
+        monthBuckets,
+        deliveryOrders,
+      });
+    }
+
+    if (action === 'scan_delivery_batch') {
+      const orders = (Array.isArray(payload.orders) ? payload.orders : []) as Array<{
+        id?: number;
+        monthKey?: string;
+      }>;
+
+      // Load active inventory unit ratio metadata once per batch for multi-unit DO lines
+      const unitRatiosByItemId = new Map<number, Map<string, number>>();
+      let ip = 1;
+      while (ip <= 20) {
+        const iRes = await acc
+          .get(
+            `/item/list.do?fields=id,unit1,unit2,ratio2,unit3,ratio3,unit4,ratio4,unit5,ratio5&filter.itemType=INVENTORY&sp.page=${ip}&sp.pageSize=100`
+          )
+          .catch(() => null);
+        const rows = ((iRes as { d?: Array<Record<string, unknown>> } | null)?.d ?? []);
+        if (rows.length === 0) break;
+        for (const it of rows) {
+          const id = Number(it.id ?? 0);
+          if (!id) continue;
+          const rMap = new Map<string, number>();
+          const pairs: Array<[unknown, unknown]> = [
+            [(it.unit1 as { name?: string } | undefined)?.name, 1],
+            [(it.unit2 as { name?: string } | undefined)?.name, it.ratio2],
+            [(it.unit3 as { name?: string } | undefined)?.name, it.ratio3],
+            [(it.unit4 as { name?: string } | undefined)?.name, it.ratio4],
+            [(it.unit5 as { name?: string } | undefined)?.name, it.ratio5],
+          ];
+          for (const [uObj, ratioRaw] of pairs) {
+            const uName = String(uObj ?? '').trim().toUpperCase();
+            const ratioVal = Number(ratioRaw ?? 1);
+            if (uName && Number.isFinite(ratioVal) && ratioVal > 0) {
+              rMap.set(uName, ratioVal);
+            }
+          }
+          unitRatiosByItemId.set(id, rMap);
+        }
+        const pc = Number(((iRes as { sp?: { pageCount?: number } } | null)?.sp)?.pageCount ?? 1);
+        if (ip >= pc) break;
+        ip += 1;
+      }
+
+      const salesByKode: Record<
+        string,
+        Record<string, { total: number; jogja: number; semarang: number }>
+      > = {};
+
+      for (let i = 0; i < orders.length; i += 6) {
+        const chunk = orders.slice(i, i + 6);
+        const details = await Promise.all(
+          chunk.map((o) =>
+            o.id ? acc.get(`/delivery-order/detail.do?id=${o.id}`).catch(() => null) : Promise.resolve(null)
+          )
+        );
+        details.forEach((detRes, idx) => {
+          const monthKey = String(chunk[idx]?.monthKey ?? '');
+          const doc = (detRes as { d?: Record<string, unknown> } | null)?.d;
+          if (!doc || !monthKey) return;
+          const appStatus = String(doc.approvalStatus ?? '').toUpperCase();
+          if (doc.void === true || appStatus === 'REJECTED') return;
+
+          const headerWh = String((doc.warehouse as { name?: string } | undefined)?.name ?? '').toUpperCase();
+          const lines = (doc.detailItem ?? []) as Array<Record<string, unknown>>;
+
+          for (const line of lines) {
+            const itemObj = (line.item ?? {}) as { id?: number; no?: string };
+            const kodeKey = String(itemObj.no ?? '').trim().toUpperCase();
+            const itemId = Number(itemObj.id ?? 0);
+            const rawQty = Number(line.quantity ?? 0) || 0;
+            if (!kodeKey || rawQty <= 0) continue;
+
+            const unitObj = typeof line.itemUnit === 'object' && line.itemUnit ? (line.itemUnit as { name?: string; ratio?: number }) : null;
+            const unitName = String(
+              unitObj?.name ?? (typeof line.itemUnit === 'string' ? line.itemUnit : '') ?? line.itemUnitName ?? ''
+            )
+              .trim()
+              .toUpperCase();
+
+            let lineRatio = Number(line.unitRatio ?? line.ratio ?? unitObj?.ratio ?? 0);
+            if ((!Number.isFinite(lineRatio) || lineRatio <= 1) && itemId > 0 && unitName) {
+              const mapped = unitRatiosByItemId.get(itemId)?.get(unitName);
+              if (mapped && mapped > 1) lineRatio = mapped;
+            }
+            if (!Number.isFinite(lineRatio) || lineRatio < 1) lineRatio = 1;
+
+            const qtyBase = rawQty * lineRatio;
+            const lineWh = String((line.warehouse as { name?: string } | undefined)?.name ?? headerWh).toUpperCase();
+            const isJogja = lineWh.includes('YOGYA') || lineWh.includes('JOGJA');
+            const isSmg = lineWh.includes('SEMARANG');
+
+            if (!salesByKode[kodeKey]) salesByKode[kodeKey] = {};
+            const bucket = salesByKode[kodeKey][monthKey] ?? { total: 0, jogja: 0, semarang: 0 };
+            bucket.total += qtyBase;
+            if (isJogja) bucket.jogja += qtyBase;
+            else if (isSmg) bucket.semarang += qtyBase;
+            salesByKode[kodeKey][monthKey] = bucket;
+          }
+        });
+      }
+
+      return jsonResponse(200, {
+        success: true,
+        salesByKode,
+      });
+    }
+
+    if (action === 'save_delivery_analytics') {
+      const [{ data: settingsRow }, { data: dbProducts, error: prodErr }] = await Promise.all([
+        adminClient.from('purchasing_settings').select('*').eq('id', 1).maybeSingle(),
+        adminClient
+          .from('products')
+          .select('id, kode_barang, konversi_satuan')
+          .eq('is_active', true)
+          .order('kode_barang'),
+      ]);
+
+      if (prodErr) return jsonResponse(400, { error: prodErr.message });
+
+      const reqMonths = Number(payload.months ?? settingsRow?.analysis_months ?? 6);
+      const months = [3, 5, 6, 12].includes(reqMonths) ? reqMonths : 6;
+      const monthBuckets = (Array.isArray(payload.monthBuckets) ? payload.monthBuckets : []) as Array<{
+        key: string;
+        label: string;
+      }>;
+      const lastBucket = monthBuckets.length > 0 ? monthBuckets[monthBuckets.length - 1] : null;
+      const startIso = String(payload.startIso ?? '');
+      const endIso = String(payload.endIso ?? '');
+      const salesByKode = (payload.salesByKode && typeof payload.salesByKode === 'object'
+        ? payload.salesByKode
+        : {}) as Record<string, Record<string, { total: number; jogja: number; semarang: number }>>;
+
+      const superFastMin = Number(settingsRow?.super_fast_monthly_min ?? 70000);
+      const fastMin = Number(settingsRow?.fast_monthly_min ?? 30000);
+      const mediumMin = Number(settingsRow?.medium_monthly_min ?? 20000);
+      const slowRutinMin = Math.max(1, Number(settingsRow?.slow_rutin_min_months ?? 4));
+      const bufferDays = Math.max(1, Number(settingsRow?.target_buffer_days ?? 15));
+      const minStockBasis = String(settingsRow?.min_stock_basis ?? 'MAX_AVG_LAST');
+      const applyUnlocked = String(settingsRow?.apply_mode ?? 'OPTIONAL') === 'AUTO_UNLOCKED';
+
+      const roundStep = (val: number) => {
+        if (val <= 0) return 0;
+        const step = val >= 2000 ? 500 : 100;
+        return Math.ceil(val / step) * step;
+      };
+
+      const pickRate = (avgR: number, lastR: number) => {
+        if (minStockBasis === 'AVG_ONLY') return avgR;
+        if (minStockBasis === 'BLENDED') return lastR > avgR ? (avgR + lastR) / 2 : avgR;
+        return Math.max(avgR, lastR);
+      };
+
+      const analyticsRows: Array<Record<string, unknown>> = [];
+      for (const p of dbProducts ?? []) {
+        const kodeKey = String(p.kode_barang ?? '').trim().toUpperCase();
+        const conv = Number(p.konversi_satuan ?? 1) || 1;
+        const prodMap = salesByKode[kodeKey] ?? {};
+
+        let netOutPeriod = 0;
+        let jogjaPeriod = 0;
+        let smgPeriod = 0;
+        let activeMonths = 0;
+        let daysSinceLastOut: number | null = null;
+
+        monthBuckets.forEach((b, idx) => {
+          const entry = prodMap[b.key];
+          const mTotal = roundHpp2((Number(entry?.total ?? 0) || 0) * conv);
+          const mJgj = roundHpp2((Number(entry?.jogja ?? 0) || 0) * conv);
+          const mSmg = roundHpp2((Number(entry?.semarang ?? 0) || 0) * conv);
+          netOutPeriod += mTotal;
+          jogjaPeriod += mJgj;
+          smgPeriod += mSmg;
+          if (mTotal > 0) {
+            activeMonths += 1;
+            const monthsFromEnd = monthBuckets.length - 1 - idx;
+            daysSinceLastOut = monthsFromEnd === 0 ? 1 : monthsFromEnd * 30;
+          }
+        });
+
+        if (daysSinceLastOut === null) {
+          daysSinceLastOut = months * 30;
+        }
+
+        const lastEntry = lastBucket ? prodMap[lastBucket.key] : undefined;
+        const lastMonthOut = roundHpp2((Number(lastEntry?.total ?? 0) || 0) * conv);
+        const lastMonthJogjaOut = roundHpp2((Number(lastEntry?.jogja ?? 0) || 0) * conv);
+        const lastMonthSmgOut = roundHpp2((Number(lastEntry?.semarang ?? 0) || 0) * conv);
+
+        const avgMonthlyOut = roundHpp2(netOutPeriod / months);
+        const jogjaOutMonthly = roundHpp2(jogjaPeriod / months);
+        const semarangOutMonthly = roundHpp2(smgPeriod / months);
+        const maxRate = Math.max(avgMonthlyOut, lastMonthOut);
+
+        let recMove = 'DEAD_STOCK';
+        if (netOutPeriod <= 0 && avgMonthlyOut <= 0 && lastMonthOut <= 0) {
+          recMove = 'DEAD_STOCK';
+        } else if (maxRate >= superFastMin) {
+          recMove = 'SUPER_FAST';
+        } else if (maxRate >= fastMin) {
+          recMove = 'FAST';
+        } else if (maxRate >= mediumMin) {
+          recMove = 'MEDIUM';
+        } else if (activeMonths >= slowRutinMin) {
+          recMove = 'SLOW_MONTHLY';
+        } else if (activeMonths >= 2) {
+          recMove = 'SLOW_SEASONAL';
+        } else if (activeMonths >= 1) {
+          recMove = 'SLOW_RARE';
+        } else {
+          recMove = 'DEAD_STOCK';
+        }
+
+        const recJogjaMin =
+          recMove === 'DEAD_STOCK'
+            ? 0
+            : roundStep((pickRate(jogjaOutMonthly, lastMonthJogjaOut) / 30) * bufferDays);
+        const recSmgMin =
+          recMove === 'DEAD_STOCK'
+            ? 0
+            : roundStep((pickRate(semarangOutMonthly, lastMonthSmgOut) / 30) * bufferDays);
+
+        analyticsRows.push({
+          product_id: p.id,
+          period_months: months,
+          period_start_date: startIso || null,
+          period_end_date: endIso || null,
+          qty_in_period: 0,
+          qty_out_raw_period: roundHpp2(netOutPeriod),
+          transfer_out_period: 0,
+          net_out_period: roundHpp2(netOutPeriod),
+          avg_monthly_out: avgMonthlyOut,
+          last_month_out: lastMonthOut,
+          last_month_jogja_out: lastMonthJogjaOut,
+          last_month_semarang_out: lastMonthSmgOut,
+          last_month_label: lastBucket?.label ?? null,
+          max_avg_or_last_out: roundHpp2(maxRate),
+          jogja_out_monthly: jogjaOutMonthly,
+          semarang_out_monthly: semarangOutMonthly,
+          active_months_count: activeMonths,
+          days_since_last_out: daysSinceLastOut,
+          recommended_move_type: recMove,
+          recommended_jogja_min: recJogjaMin,
+          recommended_semarang_min: recSmgMin,
+        });
+      }
+
+      let upsertedCount = 0;
+      for (let i = 0; i < analyticsRows.length; i += 300) {
+        const chunk = analyticsRows.slice(i, i + 300);
+        const { data: rpcRes, error: rpcErr } = await adminClient.rpc(
+          'upsert_product_movement_analytics',
+          {
+            p_rows: chunk,
+            p_apply_unlocked: applyUnlocked,
+          }
+        );
+        if (rpcErr) return jsonResponse(400, { error: rpcErr.message });
+        upsertedCount += Number((rpcRes as { upserted_count?: number } | null)?.upserted_count ?? 0);
+      }
+
+      return jsonResponse(200, {
+        success: true,
+        dbName: acc.dbName,
+        months,
+        totalProducts: (dbProducts ?? []).length,
+        upsertedCount,
       });
     }
 
