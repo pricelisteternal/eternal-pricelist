@@ -506,12 +506,14 @@ export function App() {
   const stockAlertCounts = (() => {
     let buy = 0;
     let transfer = 0;
+    let negative = 0;
     for (const item of stockWorkspace?.items ?? []) {
       const a = analyzeStockProfile(item);
+      if (a.hasNegativeStock) negative += 1;
       if (a.action === 'BUY') buy += 1;
       else if (a.action === 'TRANSFER') transfer += 1;
     }
-    return { buy, transfer };
+    return { buy, transfer, negative };
   })();
 
   type SidebarNavItem = {
@@ -1007,10 +1009,12 @@ export function App() {
             </div>
           )}
 
-          {/* Banner Pengingat Stok Menipis / Peluang Transfer untuk Pembelian & Administrator */}
+          {/* Banner Pengingat Stok Menipis / Peluang Transfer / Stok Minus untuk Pembelian & Administrator */}
           {canManageStock &&
             stockWorkspace &&
-            (stockAlertCounts.buy > 0 || stockAlertCounts.transfer > 0) && (
+            (stockAlertCounts.buy > 0 ||
+              stockAlertCounts.transfer > 0 ||
+              stockAlertCounts.negative > 0) && (
               <div
                 role="region"
                 aria-label="Notifikasi stok menipis Sub Pembelian"
@@ -1037,18 +1041,30 @@ export function App() {
                         tanpa harus PO baru
                       </span>
                     )}
+                    {(stockAlertCounts.buy > 0 || stockAlertCounts.transfer > 0) &&
+                      stockAlertCounts.negative > 0 &&
+                      ' • '}
+                    {stockAlertCounts.negative > 0 && (
+                      <span>
+                        <strong className="text-rose-700">
+                          {formatNumber(stockAlertCounts.negative)} barang stok minus (&lt; 0)
+                        </strong>{' '}
+                        di gudang
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {stockAlertCounts.buy > 0 && activeTab !== 'stock_monitor' && (
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('stock_monitor')}
-                      className="rounded-xl bg-red-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-red-700"
-                    >
-                      Lihat Wajib Beli ({formatNumber(stockAlertCounts.buy)})
-                    </button>
-                  )}
+                  {(stockAlertCounts.buy > 0 || stockAlertCounts.negative > 0) &&
+                    activeTab !== 'stock_monitor' && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('stock_monitor')}
+                        className="rounded-xl bg-red-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-red-700"
+                      >
+                        Cek Monitoring Stok ({formatNumber(stockAlertCounts.buy + stockAlertCounts.negative)})
+                      </button>
+                    )}
                   {stockAlertCounts.transfer > 0 && activeTab !== 'stock_transfer' && (
                     <button
                       type="button"

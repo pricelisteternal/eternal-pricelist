@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  BufferMode,
   MinStockBasis,
   ProductStockProfile,
   PurchasingSettings,
@@ -58,9 +59,9 @@ interface AdminPurchasingPanelProps {
   onNavigateTab?: (tab: PurchasingPanelMode) => void;
 }
 
-type MonitorFilter = 'ALL' | 'BUY' | 'TRANSFER' | 'SAFE' | 'UNMONITORED';
+type MonitorFilter = 'ALL' | 'BUY' | 'TRANSFER' | 'NEGATIVE' | 'SAFE' | 'UNMONITORED';
 type TransferDirectionFilter = 'ALL' | 'SMG_TO_JOG' | 'JOG_TO_SMG';
-type ReportFilter = 'ALL' | 'BUY' | 'TRANSFER' | 'DEAD_STOCK';
+type ReportFilter = 'ALL' | 'BUY' | 'TRANSFER' | 'NEGATIVE' | 'DEAD_STOCK';
 
 interface AnalyzedStockRow {
   item: ProductStockProfile;
@@ -246,6 +247,7 @@ export function AdminPurchasingPanel({
     slow_rutin_min_months: 4,
     dead_stock_days: 90,
     target_buffer_days: 15,
+    buffer_mode: 'TIERED',
     min_stock_basis: 'MAX_AVG_LAST',
     apply_mode: 'OPTIONAL',
     last_stock_sync_at: null,
@@ -264,6 +266,7 @@ export function AdminPurchasingPanel({
   const counts = useMemo(() => {
     let buy = 0;
     let transfer = 0;
+    let negative = 0;
     let safe = 0;
     let unmonitored = 0;
     let dead = 0;
@@ -278,6 +281,8 @@ export function AdminPurchasingPanel({
       totalJogjaStock += row.item.jogja_stock;
       totalSmgStock += row.item.semarang_stock;
       totalTransitStock += row.item.transit_stock;
+
+      if (row.analysis.hasNegativeStock) negative += 1;
 
       if (row.analysis.action === 'BUY') buy += 1;
       else if (row.analysis.action === 'TRANSFER') {
@@ -305,6 +310,7 @@ export function AdminPurchasingPanel({
       monitored: buy + transfer + safe,
       buy,
       transfer,
+      negative,
       safe,
       unmonitored,
       dead,
@@ -343,6 +349,7 @@ export function AdminPurchasingPanel({
       if (mode === 'stock_monitor') {
         if (monitorFilter === 'BUY' && row.analysis.action !== 'BUY') continue;
         if (monitorFilter === 'TRANSFER' && row.analysis.action !== 'TRANSFER') continue;
+        if (monitorFilter === 'NEGATIVE' && !row.analysis.hasNegativeStock) continue;
         if (monitorFilter === 'SAFE' && row.analysis.action !== 'SAFE') continue;
         if (monitorFilter === 'UNMONITORED' && row.analysis.action !== 'UNMONITORED') continue;
       } else if (mode === 'stock_transfer') {
@@ -364,6 +371,7 @@ export function AdminPurchasingPanel({
       } else if (mode === 'stock_report') {
         if (reportFilter === 'BUY' && row.analysis.action !== 'BUY') continue;
         if (reportFilter === 'TRANSFER' && row.analysis.action !== 'TRANSFER') continue;
+        if (reportFilter === 'NEGATIVE' && !row.analysis.hasNegativeStock) continue;
         if (reportFilter === 'DEAD_STOCK' && row.item.move_type !== 'DEAD_STOCK') continue;
       }
 
@@ -529,6 +537,7 @@ export function AdminPurchasingPanel({
         slow_rutin_min_months: activeSettings.slow_rutin_min_months,
         dead_stock_days: activeSettings.dead_stock_days,
         target_buffer_days: activeSettings.target_buffer_days,
+        buffer_mode: activeSettings.buffer_mode ?? 'TIERED',
         min_stock_basis: activeSettings.min_stock_basis,
         apply_mode: activeSettings.apply_mode,
       });
@@ -574,6 +583,7 @@ export function AdminPurchasingPanel({
         slow_rutin_min_months: activeSettings.slow_rutin_min_months,
         dead_stock_days: activeSettings.dead_stock_days,
         target_buffer_days: activeSettings.target_buffer_days,
+        buffer_mode: activeSettings.buffer_mode ?? 'TIERED',
         min_stock_basis: activeSettings.min_stock_basis,
         apply_mode: activeSettings.apply_mode,
       });
@@ -624,6 +634,7 @@ export function AdminPurchasingPanel({
         'Jual Bln Terakhir': item.last_month_out,
         'Acuan MAX(Rata2; Terakhir)': item.max_avg_or_last_out,
         Status: analysis.label,
+        'Stok Minus?': analysis.negativeNote ?? '-',
         'Rekomendasi Beli (Pcs)': analysis.suggestedBuyQty,
         'Transfer Cabang': analysis.transferNote ?? '-',
         ...(canViewSuppliers
@@ -653,6 +664,23 @@ export function AdminPurchasingPanel({
         }));
       const wsTransfer = XLSX.utils.json_to_sheet(transferRows);
       XLSX.utils.book_append_sheet(wb, wsTransfer, 'Peluang Transfer');
+
+      const negativeRows = analyzedRows
+        .filter((r) => r.analysis.hasNegativeStock)
+        .map(({ item, analysis }) => ({
+          Kode: item.kode_barang,
+          'Nama Barang': item.nama_produk,
+          Kategori: item.category_name,
+          'Stok Jogja': item.jogja_stock,
+          'Stok Semarang': item.semarang_stock,
+          'Total Stok': item.total_stock,
+          'Dapat Dijual': item.available_to_sell,
+          'Keterangan Minus': analysis.negativeNote ?? 'Stok Minus',
+        }));
+      if (negativeRows.length > 0) {
+        const wsNeg = XLSX.utils.json_to_sheet(negativeRows);
+        XLSX.utils.book_append_sheet(wb, wsNeg, 'Stok Minus');
+      }
 
       const dateStamp = new Date().toISOString().slice(0, 10);
       XLSX.writeFile(wb, `Laporan_Stok_Pembelian_${dateStamp}.xlsx`);
@@ -808,7 +836,7 @@ export function AdminPurchasingPanel({
 
       {/* KPI Cards */}
       {mode === 'stock_monitor' && (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
           <button
             type="button"
             onClick={() => setMonitorFilter('ALL')}
@@ -821,7 +849,7 @@ export function AdminPurchasingPanel({
               {formatNumber(counts.total)}
             </p>
             <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
-              {formatNumber(counts.monitored)} sudah dipasang minimum stok
+              {formatNumber(counts.monitored)} terpasang minimum stok
             </p>
           </button>
 
@@ -858,6 +886,22 @@ export function AdminPurchasingPanel({
             </p>
             <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
               Cabang lain punya surplus stok
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMonitorFilter('NEGATIVE')}
+            className={`apple-card p-3.5 text-left transition ${
+              monitorFilter === 'NEGATIVE' ? 'ring-2 ring-rose-600' : 'hover:border-black/15'
+            }`}
+          >
+            <p className="text-[11px] font-semibold text-rose-700">Stok Minus (&lt; 0)</p>
+            <p className="tabular-nums mt-1 text-2xl font-bold text-rose-700">
+              {formatNumber(counts.negative)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+              Perlu cek gudang / Accurate
             </p>
           </button>
 
@@ -1006,7 +1050,7 @@ export function AdminPurchasingPanel({
 
             <label className="block space-y-1">
               <span className="text-[11px] font-semibold text-[var(--ink-secondary)]">
-                Target Buffer Min Stok (Hari)
+                Buffer Utama (Hari Aman)
               </span>
               <input
                 type="text"
@@ -1021,6 +1065,26 @@ export function AdminPurchasingPanel({
                 }
                 className="tabular-nums min-h-10 w-full rounded-xl border border-[var(--border-subtle)] bg-white px-3 text-xs font-bold text-[var(--ink-primary)] disabled:bg-[var(--bg-subtle)]"
               />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] font-semibold text-[var(--ink-secondary)]">
+                Mode Buffer Per Kelas
+              </span>
+              <select
+                disabled={!canManage}
+                value={activeSettings.buffer_mode ?? 'TIERED'}
+                onChange={(e) =>
+                  setFormulaDraft({
+                    ...activeSettings,
+                    buffer_mode: e.target.value as BufferMode,
+                  })
+                }
+                className="min-h-10 w-full rounded-xl border border-[var(--border-subtle)] bg-white px-3 text-xs font-semibold text-[var(--ink-primary)] disabled:bg-[var(--bg-subtle)]"
+              >
+                <option value="TIERED">Bertingkat Otomatis (Rekomendasi)</option>
+                <option value="UNIFORM">Seragam ({formatNumber(activeSettings.target_buffer_days)} Hari)</option>
+              </select>
             </label>
 
             <label className="block space-y-1">
@@ -1067,12 +1131,22 @@ export function AdminPurchasingPanel({
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
             <p className="text-[11px] text-[var(--ink-muted)]">
-              Sumber: Pengiriman Pesanan Accurate (`/delivery-order`) per bulan penuh. Klasifikasi
-              memakai <strong>MAX(Rata2 {activeSettings.analysis_months} Bln; Bln Terakhir)</strong>{' '}
-              • &lt; {formatNumber(activeSettings.medium_monthly_min)} Pcs: laku{' '}
-              {activeSettings.slow_rutin_min_months}–{activeSettings.analysis_months} bln (Rutin),
-              2–{Math.max(2, activeSettings.slow_rutin_min_months - 1)} bln (Musiman), 1 bln
-              (Jarang), 0 Pcs (Stagnan).
+              {(activeSettings.buffer_mode ?? 'TIERED') === 'TIERED' ? (
+                <>
+                  <strong>Bertingkat Otomatis:</strong> Super Fast{' '}
+                  {Math.max(activeSettings.target_buffer_days, 21)} hr · Fast{' '}
+                  {activeSettings.target_buffer_days} hr · Medium{' '}
+                  {Math.max(7, Math.min(activeSettings.target_buffer_days, 14))} hr · Slow Rutin{' '}
+                  {Math.max(7, Math.round(activeSettings.target_buffer_days * 0.67))} hr ·{' '}
+                  <strong>Musiman / Jarang / Stagnan / Printing = Min 0</strong>.
+                </>
+              ) : (
+                <>
+                  <strong>Seragam:</strong> Super Fast s/d Slow Rutin pakai{' '}
+                  {activeSettings.target_buffer_days} hari penuh ·{' '}
+                  <strong>Musiman / Jarang / Stagnan / Printing = Min 0</strong>.
+                </>
+              )}
             </p>
             {canManage && (
               <button
@@ -1259,6 +1333,7 @@ export function AdminPurchasingPanel({
                     ['ALL', `Semua (${formatNumber(counts.total)})`],
                     ['BUY', `Wajib Beli (${formatNumber(counts.buy)})`],
                     ['TRANSFER', `Bisa Transfer (${formatNumber(counts.transfer)})`],
+                    ['NEGATIVE', `Stok Minus (${formatNumber(counts.negative)})`],
                     ['SAFE', `Aman (${formatNumber(counts.safe)})`],
                     ['UNMONITORED', `Belum Dipantau (${formatNumber(counts.unmonitored)})`],
                   ] as const
@@ -1269,8 +1344,12 @@ export function AdminPurchasingPanel({
                     onClick={() => setMonitorFilter(k)}
                     className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
                       monitorFilter === k
-                        ? 'bg-[var(--brand-700)] text-white'
-                        : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:bg-black/[0.06]'
+                        ? k === 'NEGATIVE'
+                          ? 'bg-rose-700 text-white'
+                          : 'bg-[var(--brand-700)] text-white'
+                        : k === 'NEGATIVE' && counts.negative > 0
+                          ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100'
+                          : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:bg-black/[0.06]'
                     }`}
                   >
                     {lbl}
@@ -1341,6 +1420,7 @@ export function AdminPurchasingPanel({
                     ['ALL', 'Semua Barang'],
                     ['BUY', `Menipis & Saran PO (${formatNumber(counts.buy)})`],
                     ['TRANSFER', `Peluang Transfer (${formatNumber(counts.transfer)})`],
+                    ['NEGATIVE', `Stok Minus (${formatNumber(counts.negative)})`],
                     ['DEAD_STOCK', `Dead Stock (${formatNumber(counts.dead)})`],
                   ] as const
                 ).map(([k, lbl]) => (
@@ -1350,8 +1430,12 @@ export function AdminPurchasingPanel({
                     onClick={() => setReportFilter(k)}
                     className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
                       reportFilter === k
-                        ? 'bg-[var(--brand-700)] text-white'
-                        : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:bg-black/[0.06]'
+                        ? k === 'NEGATIVE'
+                          ? 'bg-rose-700 text-white'
+                          : 'bg-[var(--brand-700)] text-white'
+                        : k === 'NEGATIVE' && counts.negative > 0
+                          ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100'
+                          : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:bg-black/[0.06]'
                     }`}
                   >
                     {lbl}
@@ -1592,15 +1676,30 @@ export function AdminPurchasingPanel({
                               {recMeta.label}
                             </span>
                             <div className="tabular-nums mt-1 text-[11px] font-bold text-[var(--ink-primary)]">
-                              Min Jgj {formatNumber(formulaRec.jogjaMin)} · Smg{' '}
-                              {formatNumber(formulaRec.semarangMin)}
+                              {formulaRec.printingExcluded ? (
+                                <span className="text-[var(--ink-muted)]">
+                                  Min 0 (Printing · Pesan Saat Order)
+                                </span>
+                              ) : formulaRec.effectiveBufferDays <= 0 ? (
+                                <span className="text-[var(--ink-muted)]">
+                                  Min 0 (Tanpa Alarm PO)
+                                </span>
+                              ) : (
+                                <>
+                                  Min Jgj {formatNumber(formulaRec.jogjaMin)} · Smg{' '}
+                                  {formatNumber(formulaRec.semarangMin)} ({formulaRec.effectiveBufferDays}{' '}
+                                  hr)
+                                </>
+                              )}
                             </div>
-                            <div className="tabular-nums text-[10px] text-[var(--ink-muted)]">
-                              Dari Rata2: {formatNumber(formulaRec.jogjaMinFromAvg)} /{' '}
-                              {formatNumber(formulaRec.smgMinFromAvg)} • MAX:{' '}
-                              {formatNumber(formulaRec.jogjaMinFromMax)} /{' '}
-                              {formatNumber(formulaRec.smgMinFromMax)}
-                            </div>
+                            {!formulaRec.printingExcluded && formulaRec.effectiveBufferDays > 0 && (
+                              <div className="tabular-nums text-[10px] text-[var(--ink-muted)]">
+                                Dari Rata2: {formatNumber(formulaRec.jogjaMinFromAvg)} /{' '}
+                                {formatNumber(formulaRec.smgMinFromAvg)} • MAX:{' '}
+                                {formatNumber(formulaRec.jogjaMinFromMax)} /{' '}
+                                {formatNumber(formulaRec.smgMinFromMax)}
+                              </div>
+                            )}
                           </>
                         ) : (
                           <span className="text-[11px] text-[var(--ink-muted)]">
@@ -1696,7 +1795,7 @@ export function AdminPurchasingPanel({
                       <td className="tabular-nums px-3 py-3 text-right align-top">
                         <div
                           className={`font-bold ${
-                            analysis.jogjaLow
+                            analysis.jogjaLow || analysis.jogjaNegative
                               ? 'text-[var(--danger-600)]'
                               : 'text-[var(--ink-primary)]'
                           }`}
@@ -1710,7 +1809,7 @@ export function AdminPurchasingPanel({
                       <td className="tabular-nums px-3 py-3 text-right align-top">
                         <div
                           className={`font-bold ${
-                            analysis.smgLow
+                            analysis.smgLow || analysis.smgNegative
                               ? 'text-[var(--danger-600)]'
                               : 'text-[var(--ink-primary)]'
                           }`}
@@ -1722,7 +1821,13 @@ export function AdminPurchasingPanel({
                         </div>
                       </td>
                       <td className="tabular-nums px-3 py-3 text-right align-top">
-                        <div className="font-bold text-[var(--ink-primary)]">
+                        <div
+                          className={`font-bold ${
+                            analysis.totalNegative
+                              ? 'text-[var(--danger-600)]'
+                              : 'text-[var(--ink-primary)]'
+                          }`}
+                        >
                           {formatNumber(item.total_stock)}
                         </div>
                         <div className="text-[10px] text-[var(--ink-muted)]">
@@ -1730,7 +1835,19 @@ export function AdminPurchasingPanel({
                         </div>
                       </td>
                       <td className="px-3 py-3 align-top">
-                        <ActionBadge analysis={analysis} />
+                        <div className="flex flex-wrap items-center gap-1">
+                          <ActionBadge analysis={analysis} />
+                          {analysis.hasNegativeStock && (
+                            <span className="inline-flex items-center rounded-full border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                              Stok Minus
+                            </span>
+                          )}
+                        </div>
+                        {analysis.negativeNote && (
+                          <p className="mt-1 text-[11px] font-bold text-rose-700">
+                            {analysis.negativeNote}
+                          </p>
+                        )}
                         {analysis.action === 'BUY' && (
                           <div className="mt-1 space-y-0.5 text-[11px]">
                             <p className="font-bold text-[var(--danger-600)]">

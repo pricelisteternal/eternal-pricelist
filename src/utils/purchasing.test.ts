@@ -200,4 +200,51 @@ describe('analyzeStockProfile & computeFormulaRecommendation', () => {
     expect(maxRec.jogjaMinFromAvg).toBe(avgRec.jogjaMin);
     expect(avgRec.jogjaMinFromMax).toBe(maxRec.jogjaMin);
   });
+
+  it('flags negative branch stock cleanly and excludes CUP PRINTING / LID PRINTING from min-stock alarms', () => {
+    const neg = analyzeStockProfile(
+      makeStockItem({
+        jogja_stock: 21000,
+        semarang_stock: -50,
+        total_stock: 20950,
+        jogja_min_stock: 0,
+        semarang_min_stock: 0,
+      })
+    );
+    expect(neg.hasNegativeStock).toBe(true);
+    expect(neg.smgNegative).toBe(true);
+    expect(neg.jogjaNegative).toBe(false);
+    expect(neg.negativeNote).toContain('Semarang -50 Pcs');
+
+    const printingRec = computeFormulaRecommendation(
+      makeStockItem({
+        category_name: 'CUP PRINTING',
+        avg_monthly_out: 45000,
+        last_month_out: 50000,
+        jogja_out_monthly: 25000,
+        semarang_out_monthly: 20000,
+      }),
+      { ...DEFAULT_SETTINGS, buffer_mode: 'TIERED' }
+    );
+    expect(printingRec.moveType).toBe('FAST');
+    expect(printingRec.printingExcluded).toBe(true);
+    expect(printingRec.effectiveBufferDays).toBe(0);
+    expect(printingRec.jogjaMin).toBe(0);
+    expect(printingRec.semarangMin).toBe(0);
+
+    const superFastTiered = computeFormulaRecommendation(
+      makeStockItem({
+        category_name: 'CUP',
+        avg_monthly_out: 80000,
+        last_month_out: 90000,
+        jogja_out_monthly: 60000,
+        last_month_jogja_out: 60000,
+        semarang_out_monthly: 30000,
+        last_month_semarang_out: 30000,
+      }),
+      { ...DEFAULT_SETTINGS, buffer_mode: 'TIERED' }
+    );
+    expect(superFastTiered.effectiveBufferDays).toBe(21);
+    expect(superFastTiered.jogjaMin).toBe(42000); // 60000 / 30 * 21 = 42000
+  });
 });

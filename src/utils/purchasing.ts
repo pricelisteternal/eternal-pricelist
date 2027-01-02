@@ -1,4 +1,5 @@
 import type {
+  BufferMode,
   MinStockBasis,
   ProductStockProfile,
   PurchasingSettings,
@@ -63,6 +64,13 @@ export const ORDERED_MOVE_TYPES: StockMoveType[] = [
   'UNSET',
 ];
 
+export function isCustomPrintingCategory(categoryName: string | null | undefined): boolean {
+  return String(categoryName ?? '')
+    .trim()
+    .toUpperCase()
+    .includes('PRINTING');
+}
+
 export type StockActionKind = 'BUY' | 'TRANSFER' | 'SAFE' | 'UNMONITORED';
 
 export interface StockStatusAnalysis {
@@ -70,6 +78,11 @@ export interface StockStatusAnalysis {
   totalMin: number;
   jogjaLow: boolean;
   smgLow: boolean;
+  jogjaNegative: boolean;
+  smgNegative: boolean;
+  totalNegative: boolean;
+  hasNegativeStock: boolean;
+  negativeNote: string | null;
   jogjaSurplus: number;
   smgSurplus: number;
   action: StockActionKind;
@@ -84,19 +97,34 @@ export interface StockStatusAnalysis {
 }
 
 /**
- * Evaluates warehouse stocks vs configured thresholds for Jogja & Semarang
- * and classifies whether an item needs PO, Inter-Warehouse Transfer, or is Safe.
+ * Evaluates warehouse stocks vs configured thresholds for Jogja & Semarang,
+ * detects negative warehouse stock, and classifies PO / Inter-Warehouse Transfer / Safe.
  */
 export function analyzeStockProfile(item: ProductStockProfile): StockStatusAnalysis {
   const jogja = Number(item.jogja_stock ?? 0);
   const smg = Number(item.semarang_stock ?? 0);
   const totalStock = Number(item.total_stock ?? jogja + smg);
+  const avail = Number(item.available_to_sell ?? totalStock);
   const jogjaMin = Number(item.jogja_min_stock ?? 0);
   const smgMin = Number(item.semarang_min_stock ?? 0);
   const totalMin = jogjaMin + smgMin;
 
   const jogjaLow = jogjaMin > 0 && jogja <= jogjaMin;
   const smgLow = smgMin > 0 && smg <= smgMin;
+  const jogjaNegative = jogja < 0;
+  const smgNegative = smg < 0;
+  const totalNegative = totalStock < 0 || avail < 0;
+  const hasNegativeStock = jogjaNegative || smgNegative || totalNegative;
+
+  const negParts: string[] = [];
+  if (jogjaNegative) negParts.push(`Jogja ${formatNumber(jogja)}`);
+  if (smgNegative) negParts.push(`Semarang ${formatNumber(smg)}`);
+  if (!jogjaNegative && !smgNegative && avail < 0) {
+    negParts.push(`Dapat Dijual ${formatNumber(avail)}`);
+  }
+  const negativeNote =
+    negParts.length > 0 ? `Stok Minus: ${negParts.join(' · ')} ${item.satuan || 'Pcs'}` : null;
+
   const jogjaSurplus = Math.max(0, jogja - jogjaMin);
   const smgSurplus = Math.max(0, smg - smgMin);
 
@@ -113,6 +141,11 @@ export function analyzeStockProfile(item: ProductStockProfile): StockStatusAnaly
       totalMin,
       jogjaLow,
       smgLow,
+      jogjaNegative,
+      smgNegative,
+      totalNegative,
+      hasNegativeStock,
+      negativeNote,
       jogjaSurplus,
       smgSurplus,
       action: 'UNMONITORED',
@@ -133,6 +166,11 @@ export function analyzeStockProfile(item: ProductStockProfile): StockStatusAnaly
       totalMin,
       jogjaLow: false,
       smgLow: false,
+      jogjaNegative,
+      smgNegative,
+      totalNegative,
+      hasNegativeStock,
+      negativeNote,
       jogjaSurplus: 0,
       smgSurplus: 0,
       action: 'UNMONITORED',
@@ -155,6 +193,11 @@ export function analyzeStockProfile(item: ProductStockProfile): StockStatusAnaly
       totalMin,
       jogjaLow,
       smgLow,
+      jogjaNegative,
+      smgNegative,
+      totalNegative,
+      hasNegativeStock,
+      negativeNote,
       jogjaSurplus,
       smgSurplus,
       action: 'TRANSFER',
@@ -177,6 +220,11 @@ export function analyzeStockProfile(item: ProductStockProfile): StockStatusAnaly
       totalMin,
       jogjaLow,
       smgLow,
+      jogjaNegative,
+      smgNegative,
+      totalNegative,
+      hasNegativeStock,
+      negativeNote,
       jogjaSurplus,
       smgSurplus,
       action: 'TRANSFER',
@@ -203,6 +251,11 @@ export function analyzeStockProfile(item: ProductStockProfile): StockStatusAnaly
       totalMin,
       jogjaLow,
       smgLow,
+      jogjaNegative,
+      smgNegative,
+      totalNegative,
+      hasNegativeStock,
+      negativeNote,
       jogjaSurplus,
       smgSurplus,
       action: 'BUY',
@@ -222,6 +275,11 @@ export function analyzeStockProfile(item: ProductStockProfile): StockStatusAnaly
     totalMin,
     jogjaLow,
     smgLow,
+    jogjaNegative,
+    smgNegative,
+    totalNegative,
+    hasNegativeStock,
+    negativeNote,
     jogjaSurplus,
     smgSurplus,
     action: 'SAFE',
@@ -239,6 +297,8 @@ export function analyzeStockProfile(item: ProductStockProfile): StockStatusAnaly
 export interface FormulaRecommendation {
   moveType: StockMoveType;
   maxRate: number;
+  printingExcluded: boolean;
+  effectiveBufferDays: number;
   jogjaMin: number;
   semarangMin: number;
   jogjaMinFromAvg: number;
@@ -259,6 +319,36 @@ function pickBasisRate(avgRate: number, lastRate: number, basis: MinStockBasis):
   if (basis === 'AVG_ONLY') return avgRate;
   if (basis === 'BLENDED') return lastRate > avgRate ? (avgRate + lastRate) / 2 : avgRate;
   return Math.max(avgRate, lastRate);
+}
+
+/**
+ * Resolves effective safety buffer days by speed class & category:
+ * Custom Printing & Dead/Seasonal/Rare return 0 so they never raise false PO alerts.
+ */
+export function resolveEffectiveBufferDays(
+  moveType: StockMoveType,
+  isPrinting: boolean,
+  settings: PurchasingSettings
+): number {
+  if (
+    isPrinting ||
+    moveType === 'DEAD_STOCK' ||
+    moveType === 'SLOW_SEASONAL' ||
+    moveType === 'SLOW_RARE' ||
+    moveType === 'UNSET'
+  ) {
+    return 0;
+  }
+  const baseBuffer = Math.max(1, Number(settings.target_buffer_days ?? 15));
+  const bufferMode: BufferMode = settings.buffer_mode ?? 'TIERED';
+  if (bufferMode === 'UNIFORM') {
+    return baseBuffer;
+  }
+  if (moveType === 'SUPER_FAST') return Math.max(baseBuffer, 21);
+  if (moveType === 'FAST') return baseBuffer;
+  if (moveType === 'MEDIUM') return Math.max(7, Math.min(baseBuffer, 14));
+  if (moveType === 'SLOW_MONTHLY') return Math.max(7, Math.round(baseBuffer * 0.67));
+  return 0;
 }
 
 /**
@@ -299,16 +389,17 @@ export function computeFormulaRecommendation(
     moveType = 'DEAD_STOCK';
   }
 
-  const bufferDays = Math.max(1, Number(settings.target_buffer_days ?? 15));
+  const printingExcluded = isCustomPrintingCategory(item.category_name);
+  const effectiveBufferDays = resolveEffectiveBufferDays(moveType, printingExcluded, settings);
   const jAvg = Number(item.jogja_out_monthly ?? 0);
   const sAvg = Number(item.semarang_out_monthly ?? 0);
   const jLast = Number(item.last_month_jogja_out ?? 0);
   const sLast = Number(item.last_month_semarang_out ?? 0);
 
   const calcMin = (basis: MinStockBasis, branchAvg: number, branchLast: number) => {
-    if (moveType === 'DEAD_STOCK') return 0;
+    if (effectiveBufferDays <= 0) return 0;
     const rate = pickBasisRate(branchAvg, branchLast, basis);
-    return roundBufferStep((rate / 30) * bufferDays);
+    return roundBufferStep((rate / 30) * effectiveBufferDays);
   };
 
   const jogjaMinFromAvg = calcMin('AVG_ONLY', jAvg, jLast);
@@ -335,6 +426,8 @@ export function computeFormulaRecommendation(
   return {
     moveType,
     maxRate,
+    printingExcluded,
+    effectiveBufferDays,
     jogjaMin,
     semarangMin,
     jogjaMinFromAvg,

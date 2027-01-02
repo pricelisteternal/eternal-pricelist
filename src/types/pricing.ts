@@ -245,6 +245,7 @@ export type StockMoveType =
   | 'UNSET';
 export type StockApplyMode = 'OPTIONAL' | 'AUTO_UNLOCKED';
 export type MinStockBasis = 'MAX_AVG_LAST' | 'AVG_ONLY' | 'BLENDED';
+export type BufferMode = 'TIERED' | 'UNIFORM';
 
 export interface PurchasingSettings {
   analysis_months: 3 | 5 | 6 | 12;
@@ -254,6 +255,7 @@ export interface PurchasingSettings {
   slow_rutin_min_months: number;
   dead_stock_days: number;
   target_buffer_days: number;
+  buffer_mode?: BufferMode;
   min_stock_basis: MinStockBasis;
   apply_mode: StockApplyMode;
   last_stock_sync_at: string | null;

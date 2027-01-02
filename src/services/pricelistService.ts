@@ -7,6 +7,7 @@ import type {
   AccurateWebhookLog,
   AppRole,
   Branch,
+  BufferMode,
   Category,
   CategoryTierMarginRow,
   ChannelMarkups,
@@ -477,6 +478,7 @@ function createInitialDemoStore(): DemoStore {
     slow_rutin_min_months: 4,
     dead_stock_days: 90,
     target_buffer_days: 15,
+    buffer_mode: 'TIERED',
     min_stock_basis: 'MAX_AVG_LAST',
     apply_mode: 'OPTIONAL',
     last_stock_sync_at: new Date().toISOString(),
@@ -2221,6 +2223,11 @@ export async function syncAccurateStockAnalytics(
   if (listData?.error) throw new Error(String(listData.error));
 
   const dbName = String(listData?.dbName ?? 'Accurate Online');
+  const apiHost = typeof listData?.apiHost === 'string' ? listData.apiHost : undefined;
+  const unitRatios =
+    listData?.unitRatios && typeof listData.unitRatios === 'object'
+      ? (listData.unitRatios as Record<string, Record<string, number>>)
+      : undefined;
   const resolvedMonths = validMonths(Number(listData?.months ?? months));
   const startIso = String(listData?.startIso ?? '');
   const endIso = String(listData?.endIso ?? '');
@@ -2249,6 +2256,8 @@ export async function syncAccurateStockAnalytics(
       body: {
         action: 'scan_delivery_batch',
         orders: chunk,
+        ...(apiHost ? { apiHost } : {}),
+        ...(unitRatios ? { unitRatios } : {}),
       },
     });
     if (scanErr) throw new Error(await extractInvokeErrorMessage(scanErr));
@@ -2279,6 +2288,7 @@ export async function syncAccurateStockAnalytics(
       endIso,
       monthBuckets,
       salesByKode,
+      ...(apiHost ? { apiHost } : {}),
     },
   });
   if (saveErr) throw new Error(await extractInvokeErrorMessage(saveErr));
@@ -2358,13 +2368,16 @@ export async function savePurchasingSettings(params: {
   slow_rutin_min_months: number;
   dead_stock_days: number;
   target_buffer_days: number;
+  buffer_mode?: BufferMode;
   min_stock_basis: MinStockBasis;
   apply_mode: StockApplyMode;
 }): Promise<void> {
+  const cleanBufferMode: BufferMode = params.buffer_mode ?? 'TIERED';
   if (!isSupabaseConfigured || !supabase) {
     demoStore.purchasingSettings = {
       ...demoStore.purchasingSettings,
       ...params,
+      buffer_mode: cleanBufferMode,
     };
     return;
   }
@@ -2377,6 +2390,7 @@ export async function savePurchasingSettings(params: {
     p_slow_rutin_min_months: params.slow_rutin_min_months,
     p_dead_stock_days: params.dead_stock_days,
     p_target_buffer_days: params.target_buffer_days,
+    p_buffer_mode: cleanBufferMode,
     p_min_stock_basis: params.min_stock_basis,
     p_apply_mode: params.apply_mode,
   });

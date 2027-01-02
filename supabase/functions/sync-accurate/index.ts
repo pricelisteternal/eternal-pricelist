@@ -79,7 +79,7 @@ async function fetchAccurateWithRetry(
   doFetch: () => Promise<Response>,
   context: string
 ): Promise<Record<string, unknown>> {
-  const backoffs = [350, 900];
+  const backoffs = [350, 800, 1600, 2500];
   let lastError: Error | null = null;
   for (let attempt = 0; attempt <= backoffs.length; attempt++) {
     try {
@@ -128,6 +128,7 @@ function formatRpLabel(value: number): string {
 
 interface AccurateClient {
   dbName: string;
+  host: string;
   get: (pathAndQuery: string) => Promise<Record<string, unknown>>;
   getAccount: (pathAndQuery: string) => Promise<Record<string, unknown>>;
 }
@@ -168,31 +169,42 @@ async function getAccurateAccessToken(): Promise<string> {
   return String(json.access_token);
 }
 
-async function connectAccurate(): Promise<AccurateClient> {
+async function connectAccurate(preferredHost?: string): Promise<AccurateClient> {
   const apiToken = Deno.env.get('ACCURATE_API_TOKEN')?.trim() ?? '';
   const signatureSecret = Deno.env.get('ACCURATE_SIGNATURE_SECRET')?.trim() ?? '';
 
   if (apiToken && signatureSecret) {
-    const ts = new Date().toISOString();
-    const sig = await signAccurateTimestamp(ts, signatureSecret);
-    const infoRes = await fetch('https://account.accurate.id/api/api-token.do', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiToken}`,
-        'X-Api-Timestamp': ts,
-        'X-Api-Signature': sig,
-      },
-    });
-    const infoJson = await parseJsonSafe(infoRes, 'api-token');
-    const host = String(infoJson?.d?.database?.host ?? '');
-    const dbName = String(infoJson?.d?.database?.alias ?? 'Database Accurate');
-    if (!infoRes.ok || infoJson?.s === false || !host) {
-      const msg = Array.isArray(infoJson?.d) ? infoJson.d.join(', ') : infoJson?.message || 'Gagal membuka database via API Token.';
-      throw new Error(msg);
+    const cleanPreferred = (preferredHost ?? '').trim();
+    const isValidAccurateHost = /^https:\/\/[a-z0-9-]+\.accurate\.id$/i.test(cleanPreferred);
+
+    let host = cleanPreferred;
+    let dbName = 'Database Accurate';
+
+    if (!isValidAccurateHost) {
+      const infoJson = (await fetchAccurateWithRetry(async () => {
+        const ts = new Date().toISOString();
+        const sig = await signAccurateTimestamp(ts, signatureSecret);
+        return fetch('https://account.accurate.id/api/api-token.do', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiToken}`,
+            'X-Api-Timestamp': ts,
+            'X-Api-Signature': sig,
+          },
+        });
+      }, 'api-token')) as {
+        d?: { database?: { host?: string; alias?: string } };
+      };
+      host = String(infoJson?.d?.database?.host ?? '');
+      dbName = String(infoJson?.d?.database?.alias ?? dbName);
+      if (!host) {
+        throw new Error('Host database Accurate tidak ditemukan dari API Token.');
+      }
     }
 
     return {
       dbName,
+      host,
       get: async (pathAndQuery: string) => {
         const context = pathAndQuery.split('?')[0];
         return fetchAccurateWithRetry(async () => {
@@ -255,6 +267,7 @@ async function connectAccurate(): Promise<AccurateClient> {
 
   return {
     dbName,
+    host,
     get: async (pathAndQuery: string) => {
       const context = pathAndQuery.split('?')[0];
       return fetchAccurateWithRetry(
@@ -378,7 +391,8 @@ Deno.serve(async (req) => {
       return jsonResponse(200, { status: getSecretStatus() });
     }
 
-    const acc = await connectAccurate();
+    const preferredHost = typeof payload.apiHost === 'string' ? payload.apiHost : undefined;
+    const acc = await connectAccurate(preferredHost);
 
     if (action === 'sync_categories') {
       const allCategories: Array<{ id: number; name: string; itemCount?: number }> = [];
@@ -1489,13 +1503,52 @@ Deno.serve(async (req) => {
         dp += 1;
       }
 
+      // Preload non-base item unit ratios once (only items with ratio2..5 > 1) so scan batches avoid extra calls
+      const unitRatios: Record<string, Record<string, number>> = {};
+      let ip = 1;
+      while (ip <= 20) {
+        const iRes = await acc
+          .get(
+            `/item/list.do?fields=id,unit2,ratio2,unit3,ratio3,unit4,ratio4,unit5,ratio5&filter.itemType=INVENTORY&sp.page=${ip}&sp.pageSize=100`
+          )
+          .catch(() => null);
+        const rows = ((iRes as { d?: Array<Record<string, unknown>> } | null)?.d ?? []);
+        if (rows.length === 0) break;
+        for (const it of rows) {
+          const id = Number(it.id ?? 0);
+          if (!id) continue;
+          const rObj: Record<string, number> = {};
+          const pairs: Array<[unknown, unknown]> = [
+            [(it.unit2 as { name?: string } | undefined)?.name, it.ratio2],
+            [(it.unit3 as { name?: string } | undefined)?.name, it.ratio3],
+            [(it.unit4 as { name?: string } | undefined)?.name, it.ratio4],
+            [(it.unit5 as { name?: string } | undefined)?.name, it.ratio5],
+          ];
+          for (const [uObj, ratioRaw] of pairs) {
+            const uName = String(uObj ?? '').trim().toUpperCase();
+            const ratioVal = Number(ratioRaw ?? 0);
+            if (uName && Number.isFinite(ratioVal) && ratioVal > 1) {
+              rObj[uName] = ratioVal;
+            }
+          }
+          if (Object.keys(rObj).length > 0) {
+            unitRatios[String(id)] = rObj;
+          }
+        }
+        const pc = Number(((iRes as { sp?: { pageCount?: number } } | null)?.sp)?.pageCount ?? 1);
+        if (ip >= pc) break;
+        ip += 1;
+      }
+
       return jsonResponse(200, {
         success: true,
         dbName: acc.dbName,
+        apiHost: acc.host,
         months,
         startIso,
         endIso,
         monthBuckets,
+        unitRatios,
         deliveryOrders,
       });
     }
@@ -1506,40 +1559,54 @@ Deno.serve(async (req) => {
         monthKey?: string;
       }>;
 
-      // Load active inventory unit ratio metadata once per batch for multi-unit DO lines
       const unitRatiosByItemId = new Map<number, Map<string, number>>();
-      let ip = 1;
-      while (ip <= 20) {
-        const iRes = await acc
-          .get(
-            `/item/list.do?fields=id,unit1,unit2,ratio2,unit3,ratio3,unit4,ratio4,unit5,ratio5&filter.itemType=INVENTORY&sp.page=${ip}&sp.pageSize=100`
-          )
-          .catch(() => null);
-        const rows = ((iRes as { d?: Array<Record<string, unknown>> } | null)?.d ?? []);
-        if (rows.length === 0) break;
-        for (const it of rows) {
-          const id = Number(it.id ?? 0);
-          if (!id) continue;
-          const rMap = new Map<string, number>();
-          const pairs: Array<[unknown, unknown]> = [
-            [(it.unit1 as { name?: string } | undefined)?.name, 1],
-            [(it.unit2 as { name?: string } | undefined)?.name, it.ratio2],
-            [(it.unit3 as { name?: string } | undefined)?.name, it.ratio3],
-            [(it.unit4 as { name?: string } | undefined)?.name, it.ratio4],
-            [(it.unit5 as { name?: string } | undefined)?.name, it.ratio5],
-          ];
-          for (const [uObj, ratioRaw] of pairs) {
-            const uName = String(uObj ?? '').trim().toUpperCase();
-            const ratioVal = Number(ratioRaw ?? 1);
-            if (uName && Number.isFinite(ratioVal) && ratioVal > 0) {
-              rMap.set(uName, ratioVal);
-            }
+      const passedRatios =
+        payload.unitRatios && typeof payload.unitRatios === 'object'
+          ? (payload.unitRatios as Record<string, Record<string, number>>)
+          : null;
+
+      if (passedRatios) {
+        for (const [idStr, uMap] of Object.entries(passedRatios)) {
+          const inner = new Map<string, number>();
+          for (const [uName, ratioVal] of Object.entries(uMap)) {
+            inner.set(uName, Number(ratioVal));
           }
-          unitRatiosByItemId.set(id, rMap);
+          unitRatiosByItemId.set(Number(idStr), inner);
         }
-        const pc = Number(((iRes as { sp?: { pageCount?: number } } | null)?.sp)?.pageCount ?? 1);
-        if (ip >= pc) break;
-        ip += 1;
+      } else {
+        let ip = 1;
+        while (ip <= 20) {
+          const iRes = await acc
+            .get(
+              `/item/list.do?fields=id,unit1,unit2,ratio2,unit3,ratio3,unit4,ratio4,unit5,ratio5&filter.itemType=INVENTORY&sp.page=${ip}&sp.pageSize=100`
+            )
+            .catch(() => null);
+          const rows = ((iRes as { d?: Array<Record<string, unknown>> } | null)?.d ?? []);
+          if (rows.length === 0) break;
+          for (const it of rows) {
+            const id = Number(it.id ?? 0);
+            if (!id) continue;
+            const rMap = new Map<string, number>();
+            const pairs: Array<[unknown, unknown]> = [
+              [(it.unit1 as { name?: string } | undefined)?.name, 1],
+              [(it.unit2 as { name?: string } | undefined)?.name, it.ratio2],
+              [(it.unit3 as { name?: string } | undefined)?.name, it.ratio3],
+              [(it.unit4 as { name?: string } | undefined)?.name, it.ratio4],
+              [(it.unit5 as { name?: string } | undefined)?.name, it.ratio5],
+            ];
+            for (const [uObj, ratioRaw] of pairs) {
+              const uName = String(uObj ?? '').trim().toUpperCase();
+              const ratioVal = Number(ratioRaw ?? 1);
+              if (uName && Number.isFinite(ratioVal) && ratioVal > 0) {
+                rMap.set(uName, ratioVal);
+              }
+            }
+            unitRatiosByItemId.set(id, rMap);
+          }
+          const pc = Number(((iRes as { sp?: { pageCount?: number } } | null)?.sp)?.pageCount ?? 1);
+          if (ip >= pc) break;
+          ip += 1;
+        }
       }
 
       const salesByKode: Record<
@@ -1611,7 +1678,7 @@ Deno.serve(async (req) => {
         adminClient.from('purchasing_settings').select('*').eq('id', 1).maybeSingle(),
         adminClient
           .from('products')
-          .select('id, kode_barang, konversi_satuan')
+          .select('id, kode_barang, konversi_satuan, categories(name)')
           .eq('is_active', true)
           .order('kode_barang'),
       ]);
@@ -1636,6 +1703,7 @@ Deno.serve(async (req) => {
       const mediumMin = Number(settingsRow?.medium_monthly_min ?? 20000);
       const slowRutinMin = Math.max(1, Number(settingsRow?.slow_rutin_min_months ?? 4));
       const bufferDays = Math.max(1, Number(settingsRow?.target_buffer_days ?? 15));
+      const bufferMode = String(settingsRow?.buffer_mode ?? 'TIERED');
       const minStockBasis = String(settingsRow?.min_stock_basis ?? 'MAX_AVG_LAST');
       const applyUnlocked = String(settingsRow?.apply_mode ?? 'OPTIONAL') === 'AUTO_UNLOCKED';
 
@@ -1651,10 +1719,24 @@ Deno.serve(async (req) => {
         return Math.max(avgR, lastR);
       };
 
+      const resolveEffectiveBuffer = (moveType: string, isPrinting: boolean) => {
+        if (isPrinting || ['DEAD_STOCK', 'SLOW_SEASONAL', 'SLOW_RARE'].includes(moveType)) {
+          return 0;
+        }
+        if (bufferMode === 'UNIFORM') return bufferDays;
+        if (moveType === 'SUPER_FAST') return Math.max(bufferDays, 21);
+        if (moveType === 'FAST') return bufferDays;
+        if (moveType === 'MEDIUM') return Math.max(7, Math.min(bufferDays, 14));
+        if (moveType === 'SLOW_MONTHLY') return Math.max(7, Math.round(bufferDays * 0.67));
+        return 0;
+      };
+
       const analyticsRows: Array<Record<string, unknown>> = [];
       for (const p of dbProducts ?? []) {
         const kodeKey = String(p.kode_barang ?? '').trim().toUpperCase();
         const conv = Number(p.konversi_satuan ?? 1) || 1;
+        const catObj = (p as unknown as { categories?: { name?: string } | null }).categories;
+        const isPrinting = String(catObj?.name ?? '').toUpperCase().includes('PRINTING');
         const prodMap = salesByKode[kodeKey] ?? {};
 
         let netOutPeriod = 0;
@@ -1711,14 +1793,15 @@ Deno.serve(async (req) => {
           recMove = 'DEAD_STOCK';
         }
 
+        const effBuf = resolveEffectiveBuffer(recMove, isPrinting);
         const recJogjaMin =
-          recMove === 'DEAD_STOCK'
+          effBuf <= 0
             ? 0
-            : roundStep((pickRate(jogjaOutMonthly, lastMonthJogjaOut) / 30) * bufferDays);
+            : roundStep((pickRate(jogjaOutMonthly, lastMonthJogjaOut) / 30) * effBuf);
         const recSmgMin =
-          recMove === 'DEAD_STOCK'
+          effBuf <= 0
             ? 0
-            : roundStep((pickRate(semarangOutMonthly, lastMonthSmgOut) / 30) * bufferDays);
+            : roundStep((pickRate(semarangOutMonthly, lastMonthSmgOut) / 30) * effBuf);
 
         analyticsRows.push({
           product_id: p.id,
