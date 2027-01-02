@@ -453,6 +453,8 @@ REVOKE ALL ON FUNCTION public.upsert_product_movement_analytics(JSONB, BOOLEAN) 
 GRANT EXECUTE ON FUNCTION public.upsert_product_movement_analytics(JSONB, BOOLEAN) TO authenticated, service_role;
 
 -- 7. UPDATE apply_recommended_stock_movements: hitung dinamis sesuai rumus terbaru di purchasing_settings
+DROP FUNCTION IF EXISTS public.apply_recommended_stock_movements(UUID[]);
+
 CREATE OR REPLACE FUNCTION public.apply_recommended_stock_movements(
   p_product_ids UUID[] DEFAULT NULL
 )
