@@ -791,9 +791,29 @@ export async function checkCurrentSession(): Promise<AuthSessionResult> {
   const rawBranch = (data as unknown as { branches?: { name: string } | null }).branches;
   const { data: rolePerm } = await supabase
     .from('app_roles')
-    .select('code, label, can_view_hpp, can_edit_hpp, can_view_crm_price, can_view_sales_price, can_manage_margins, can_manage_team')
+    .select(
+      'code, label, can_view_hpp, can_edit_hpp, can_view_crm_price, can_view_sales_price, can_manage_margins, can_manage_team, can_view_stock, can_manage_stock, can_view_supplier_prices'
+    )
     .eq('code', data.role)
     .maybeSingle();
+
+  const fallbackPerms = fallbackPermissionsForRole(data.role);
+  const resolvedPermissions: RolePermissions = rolePerm
+    ? {
+        ...fallbackPerms,
+        ...(rolePerm as RolePermissions),
+        can_view_stock: Boolean(
+          (rolePerm as RolePermissions).can_view_stock ?? fallbackPerms.can_view_stock
+        ),
+        can_manage_stock: Boolean(
+          (rolePerm as RolePermissions).can_manage_stock ?? fallbackPerms.can_manage_stock
+        ),
+        can_view_supplier_prices: Boolean(
+          (rolePerm as RolePermissions).can_view_supplier_prices ??
+            fallbackPerms.can_view_supplier_prices
+        ),
+      }
+    : fallbackPerms;
 
   return {
     profile: {
@@ -805,7 +825,7 @@ export async function checkCurrentSession(): Promise<AuthSessionResult> {
       branch_id: data.branch_id,
       branch_name: rawBranch?.name ?? null,
       is_active: data.is_active,
-      permissions: (rolePerm as RolePermissions | null) ?? fallbackPermissionsForRole(data.role),
+      permissions: resolvedPermissions,
     },
     rejectedReason: null,
   };
