@@ -129,6 +129,7 @@ dialog::backdrop {
 /* Native <dialog> slide-out navigation drawer for compact screens */
 dialog.drawer-dialog:modal {
   overscroll-behavior: contain;
+  overflow: hidden;
   margin: 0;
   inset-block: 0;
   inset-inline-start: 0;

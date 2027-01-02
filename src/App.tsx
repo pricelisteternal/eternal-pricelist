@@ -606,45 +606,45 @@ export function App() {
 
   function renderSidebarContent(activeProfile: Profile, inDrawer = false) {
     return (
-      <div className="flex h-full flex-col justify-between p-4">
-        <div className="space-y-6">
-          {/* Brand Header */}
-          <div className="flex items-center justify-between gap-2 px-1.5 pt-1">
-            <div className="flex items-center gap-2.5">
-              <img
-                src="./icons/icon-192.png"
-                alt="Logo Eternal"
-                className="h-9 w-9 shrink-0 rounded-xl border border-[var(--border-subtle)] bg-white p-0.5 object-contain shadow-xs"
-              />
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-bold tracking-tight text-[var(--ink-primary)]">
-                    Eternal
+      <div className="flex h-full min-h-0 flex-col">
+        {/* Brand Header (Tetap di atas) */}
+        <div className="flex shrink-0 items-center justify-between gap-2 px-5 pt-5 pb-3">
+          <div className="flex items-center gap-2.5">
+            <img
+              src="./icons/icon-192.png"
+              alt="Logo Eternal"
+              className="h-9 w-9 shrink-0 rounded-xl border border-[var(--border-subtle)] bg-white p-0.5 object-contain shadow-xs"
+            />
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm font-bold tracking-tight text-[var(--ink-primary)]">
+                  Eternal
+                </span>
+                {!isSupabaseConfigured && (
+                  <span className="rounded-full bg-[var(--warn-50)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--warn-700)]">
+                    DEMO
                   </span>
-                  {!isSupabaseConfigured && (
-                    <span className="rounded-full bg-[var(--warn-50)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--warn-700)]">
-                      DEMO
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-[var(--ink-muted)]">Pricelist Internal</p>
+                )}
               </div>
+              <p className="text-[11px] text-[var(--ink-muted)]">Pricelist Internal</p>
             </div>
-
-            {inDrawer && (
-              <button
-                type="button"
-                aria-label="Tutup menu"
-                autoFocus
-                onClick={() => setDrawerOpen(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            )}
           </div>
 
-          {/* Menu Navigasi */}
+          {inDrawer && (
+            <button
+              type="button"
+              aria-label="Tutup menu"
+              autoFocus
+              onClick={() => setDrawerOpen(false)}
+              className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
+        {/* Menu Navigasi (Scrollable saat daftar menu melebihi tinggi layar) */}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-2">
           {hasSidebarTabs ? (
             <nav aria-label="Menu Kontrol" className="space-y-4">
               {pricelistNavItems.length > 0 && (
@@ -771,8 +771,8 @@ export function App() {
           )}
         </div>
 
-        {/* Kartu Profil & Aksi Bawah Sidebar */}
-        <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
+        {/* Kartu Profil & Aksi Bawah Sidebar (Tetap di bawah, tidak terpotong) */}
+        <div className="shrink-0 space-y-2.5 border-t border-[var(--border-subtle)] px-4 pt-3 pb-4">
           <div className="rounded-2xl border border-[var(--border-subtle)] bg-white p-3">
             <div className="flex items-center justify-between gap-2">
               <p className="truncate text-xs font-bold text-[var(--ink-primary)]">
@@ -829,7 +829,7 @@ export function App() {
         aria-hidden={!desktopSidebarOpen}
         className={
           desktopSidebarOpen
-            ? 'hidden lg:sticky lg:top-0 lg:block lg:h-dvh lg:w-64 lg:shrink-0 lg:border-r lg:border-[var(--border-subtle)] lg:bg-[var(--bg-sidebar)]'
+            ? 'hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-64 lg:shrink-0 lg:flex-col lg:overflow-hidden lg:border-r lg:border-[var(--border-subtle)] lg:bg-[var(--bg-sidebar)]'
             : 'hidden'
         }
       >
