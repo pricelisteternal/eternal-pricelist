@@ -908,6 +908,14 @@ describe('Role-based access control & approval workflow', () => {
     expect(screen.getByRole('button', { name: /Laporan Stok & Rekap/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Harga Supplier/i })).toBeInTheDocument();
 
+    // Filter Pergerakan works on Monitoring Stok & Belanja
+    const moveGroup = screen.getByRole('group', { name: /Filter Pergerakan Barang/i });
+    await user.click(within(moveGroup).getByRole('button', { name: /Super Fast \(/i }));
+    expect(screen.getByText(/12 oz Datar 8 gr/i)).toBeInTheDocument();
+    expect(screen.queryByText(/LID 12\/16 oz/i)).not.toBeInTheDocument();
+    await user.click(within(moveGroup).getByRole('button', { name: /Semua Pergerakan/i }));
+    expect(screen.getByText(/LID 12\/16 oz/i)).toBeInTheDocument();
+
     // Open Min Stock edit dialog and verify thousand dot separator formatting
     const aturBtns = screen.getAllByRole('button', { name: /Atur Min/i });
     await user.click(aturBtns[0]);

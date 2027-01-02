@@ -366,13 +366,25 @@ export function AdminPurchasingPanel({
         ) {
           continue;
         }
-      } else if (mode === 'stock_setting') {
-        if (moveFilter !== 'ALL' && row.item.move_type !== moveFilter) continue;
       } else if (mode === 'stock_report') {
         if (reportFilter === 'BUY' && row.analysis.action !== 'BUY') continue;
         if (reportFilter === 'TRANSFER' && row.analysis.action !== 'TRANSFER') continue;
         if (reportFilter === 'NEGATIVE' && !row.analysis.hasNegativeStock) continue;
         if (reportFilter === 'DEAD_STOCK' && row.item.move_type !== 'DEAD_STOCK') continue;
+      }
+
+      if (moveFilter !== 'ALL') {
+        if (mode === 'stock_analytics') {
+          if (moveFilter === 'UNSET') {
+            if (row.item.move_type !== 'UNSET') continue;
+          } else {
+            const effMove =
+              row.item.move_type !== 'UNSET' ? row.item.move_type : row.formulaRec.moveType;
+            if (effMove !== moveFilter) continue;
+          }
+        } else if (row.item.move_type !== moveFilter) {
+          continue;
+        }
       }
 
       const m = matchesLiveSearch(row.item, query);
@@ -1383,36 +1395,6 @@ export function AdminPurchasingPanel({
               </>
             )}
 
-            {mode === 'stock_setting' && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setMoveFilter('ALL')}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
-                    moveFilter === 'ALL'
-                      ? 'bg-[var(--brand-700)] text-white'
-                      : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:bg-black/[0.06]'
-                  }`}
-                >
-                  Semua Pergerakan
-                </button>
-                {ORDERED_MOVE_TYPES.map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setMoveFilter(k)}
-                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
-                      moveFilter === k
-                        ? 'bg-[var(--brand-700)] text-white'
-                        : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:bg-black/[0.06]'
-                    }`}
-                  >
-                    {MOVE_TYPE_META[k].shortLabel}
-                  </button>
-                ))}
-              </>
-            )}
-
             {mode === 'stock_report' && (
               <>
                 {(
@@ -1481,6 +1463,50 @@ export function AdminPurchasingPanel({
               {cat.name}
             </button>
           ))}
+        </div>
+
+        {/* Pergerakan Barang filter bar (Berlaku di semua tab Sub Pembelian) */}
+        <div
+          role="group"
+          aria-label="Filter Pergerakan Barang"
+          className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-1"
+        >
+          <span className="shrink-0 pr-1 text-[11px] font-bold text-[var(--ink-muted)]">
+            Pergerakan:
+          </span>
+          <button
+            type="button"
+            onClick={() => setMoveFilter('ALL')}
+            className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+              moveFilter === 'ALL'
+                ? 'bg-[var(--brand-700)] text-white'
+                : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:bg-black/[0.06]'
+            }`}
+          >
+            Semua Pergerakan
+          </button>
+          {ORDERED_MOVE_TYPES.map((k) => {
+            const cnt = analyzedRows.filter((r) => {
+              if (mode === 'stock_analytics' && k !== 'UNSET') {
+                return (r.item.move_type !== 'UNSET' ? r.item.move_type : r.formulaRec.moveType) === k;
+              }
+              return r.item.move_type === k;
+            }).length;
+            return (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setMoveFilter(k)}
+                className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                  moveFilter === k
+                    ? 'bg-[var(--brand-700)] text-white'
+                    : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:bg-black/[0.06]'
+                }`}
+              >
+                {MOVE_TYPE_META[k].shortLabel} ({formatNumber(cnt)})
+              </button>
+            );
+          })}
         </div>
       </div>
 
